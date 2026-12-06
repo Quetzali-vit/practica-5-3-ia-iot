@@ -1,0 +1,16 @@
+# Servicio systemd (si el EC2 es Linux). Copiar a /etc/systemd/system/voz-iot.service
+#   sudo systemctl daemon-reload && sudo systemctl enable --now voz-iot
+[Unit]
+Description=Servicio auxiliar de voz IA (practica 5.3)
+After=network-online.target
+
+[Service]
+WorkingDirectory=/opt/practica-5-3-ia-iot/backend
+EnvironmentFile=/opt/practica-5-3-ia-iot/backend/.env
+ExecStart=/opt/practica-5-3-ia-iot/backend/.venv/bin/python -m uvicorn main:app --host 127.0.0.1 --port 8001
+Restart=on-failure
+User=www-data
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,322 @@
+"""Pruebas unitarias del servicio auxiliar (sin red, sin claves, sin hardware).
+
+    .venv\\Scripts\\python -m pytest -q
+"""
+
+import io
+import json
+import math
+import struct
+import sys
+import time
+import wave
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from main import Configuracion, crear_app  # noqa: E402
+from providers import (  # noqa: E402
+    ConstructorInstruccion, CuotaAgotada, ProveedorGroq, ProveedorIA, RegistroProveedores, ResultadoProveedor, TiempoAgotado,
+)
+from schemas import ComandoCatalogo, GuardiaTexto, PropuestaIA, ValidadorPropuesta  # noqa: E402
+from servicios import ErrorServicioVoz, InterpreteVoz, LimitadorPeticiones, ValidadorAudio  # noqa: E402
+
+# Catálogo real del vehículo 1 (GET /vehiculos/1/comandos, 06/12/2026)
+CATALOGO = [ComandoCatalogo(codigo=c, nombre=n) for c, n in [
+    (1, "AVANZAR"), (2, "RETROCEDER"), (3, "GIRAR_IZQUIERDA"), (4, "GIRAR_DERECHA"), (5, "SUBIR_BRAZO"),
+    (6, "BAJAR_BRAZO"), (7, "CABINA_DERECHA"), (8, "CABINA_IZQUIERDA"), (9, "DETENER"), (10, "ENCENDER_APAGAR"),
+    (12, "SONIDO"), (13, "LUZ"), (14, "AVANZAR_GIRO_IZQUIERDA"), (15, "RETROCEDER_GIRO_IZQ_PALA"),
+    (16, "AVANZAR_GIRO_IZQ_PALA"),
+]]
+
+
+def propuesta(**cambios):
+    base = {"valido": True, "transcripcion": "levanta el brazo", "codigo": "SUBIR_BRAZO", "duracion_ms": 700}
+    return PropuestaIA.model_validate({**base, **cambios})
+
+
+def wav(segundos=1.0, amplitud=8000, frecuencia=16000):
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as archivo:
+        archivo.setnchannels(1)
+        archivo.setsampwidth(2)
+        archivo.setframerate(frecuencia)
+        n = int(segundos * frecuencia)
+        archivo.writeframes(b"".join(struct.pack("<h", int(amplitud * math.sin(2 * math.pi * 440 * i / frecuencia)))
+                                     for i in range(n)))
+    return buffer.getvalue()
+
+
+# ============================================================ JSON sintético (11.2)
+class TestContratoJSON:
+    def test_tipos_estrictos(self):
+        for malo in ({"valido": "true"}, {"duracion_ms": "500"}, {"duracion_ms": 500.5}, {"codigo": 5},
+                     {"transcripcion": None}):
+            with pytest.raises(ValidationError):
+                propuesta(**malo)
+
+    def test_campos_extra_o_faltantes(self):
+        with pytest.raises(ValidationError):
+            PropuestaIA.model_validate({"valido": True, "transcripcion": "x", "codigo": "AVANZAR", "duracion_ms": 500,
+                                        "ruta": "/vehiculos/1/movimientos"})
+        with pytest.raises(ValidationError):
+            PropuestaIA.model_validate({"valido": True, "transcripcion": "x", "codigo": "AVANZAR"})
+
+    def test_texto_no_json(self):
+        for texto in ("hola", "", "[1,2]", '"AVANZAR"', "{valido: true}"):
+            with pytest.raises(ErrorServicioVoz) as error:
+                InterpreteVoz.leer_json(texto)
+            assert error.value.tipo == "json_invalido"
+
+    def test_json_en_bloque_de_codigo(self):
+        texto = '```json\n{"valido": true, "transcripcion": "avanza", "codigo": "AVANZAR", "duracion_ms": 600}\n```'
+        assert InterpreteVoz.leer_json(texto).codigo == "AVANZAR"
+
+
+class TestValidador:
+    v = ValidadorPropuesta(CATALOGO)
+
+    def test_valida_orden_del_catalogo(self):
+        assert self.v.validar(propuesta()) == (True, "SUBIR_BRAZO", None, 700)
+
+    def test_codigo_desconocido_o_inventado(self):
+        for codigo in ("SUBIR_PALA", "VOLAR", "subir_brazo", "DROP TABLE comandos", "/vehiculos/1/movimientos", ""):
+            valido, cod, motivo, _ = self.v.validar(propuesta(codigo=codigo))
+            assert not valido and cod is None and motivo
+
+    def test_duracion_negativa_o_excesiva(self):
+        for ms in (-500, 0, 499, 1001, 60000):
+            valido, cod, _, duracion = self.v.validar(propuesta(duracion_ms=ms))
+            assert not valido and cod is None and 500 <= duracion <= 1000
+
+    def test_negacion_aunque_la_ia_diga_valido(self):
+        valido, _, motivo, _ = self.v.validar(propuesta(transcripcion="no levantes el brazo"))
+        assert not valido and "negación" in motivo
+
+    def test_ordenes_multiples(self):
+        for frase in ("sube el brazo y avanza", "avanza y luego gira a la derecha", "retrocede después detente"):
+            valido, _, motivo, _ = self.v.validar(propuesta(transcripcion=frase))
+            assert not valido and "varias" in motivo, frase
+
+    def test_ambigua_la_marca_la_ia(self):
+        assert self.v.validar(propuesta(valido=False, codigo=None, transcripcion="muévete"))[0] is False
+
+    def test_valido_sin_codigo_o_sin_texto(self):
+        assert not self.v.validar(propuesta(codigo=None))[0]
+        assert not self.v.validar(propuesta(transcripcion="  "))[0]
+
+    def test_comando_inactivo_no_se_acepta(self):
+        catalogo = [ComandoCatalogo(codigo=5, nombre="SUBIR_BRAZO", activo=False)]
+        assert not ValidadorPropuesta(catalogo).validar(propuesta())[0]
+
+
+class TestGuardiaTexto:
+    g = GuardiaTexto()
+
+    def test_frases_simples_no_son_multiples(self):
+        for frase in ("sube el brazo para arriba", "gira la cabina a la derecha", "avanza un poco",
+                      "Muévete hacia atrás", "enciende la luz", "detente"):
+            assert not self.g.multiple(frase), frase
+            assert not self.g.negada(frase), frase
+
+    def test_negaciones(self):
+        for frase in ("no avances", "Nunca bajes el brazo", "ni se te ocurra girar"):
+            assert self.g.negada(frase), frase
+
+
+# ============================================================ audio
+class TestAudio:
+    v = ValidadorAudio(max_bytes=2 * 1024 * 1024, max_ms=8000)
+
+    def test_wav_valido(self):
+        audio = self.v.validar(wav(1.5), "audio/wav", None)
+        assert audio.mime == "audio/wav" and 1400 <= audio.duracion_ms <= 1600
+
+    def test_silencio_no_va_a_la_ia(self):
+        with pytest.raises(ErrorServicioVoz) as error:
+            self.v.validar(wav(2, amplitud=50), "audio/wav", None)
+        assert error.value.tipo == "silencio"
+
+    def test_mas_de_8_segundos(self):
+        with pytest.raises(ErrorServicioVoz) as error:
+            self.v.validar(wav(9), "audio/wav", None)
+        assert error.value.status == 413
+
+    def test_mas_de_2_mb(self):
+        with pytest.raises(ErrorServicioVoz) as error:
+            self.v.validar(b"0" * (2 * 1024 * 1024 + 1), "audio/webm", 1000)
+        assert error.value.status == 413
+
+    def test_mime_no_permitido_y_vacio(self):
+        with pytest.raises(ErrorServicioVoz):
+            self.v.validar(b"abc", "application/x-sh", 1000)
+        with pytest.raises(ErrorServicioVoz):
+            self.v.validar(b"", "audio/wav", 1000)
+
+    def test_webm_exige_duracion_y_audio_muy_corto(self):
+        with pytest.raises(ErrorServicioVoz):
+            self.v.validar(b"x" * 100, "audio/webm;codecs=opus", None)
+        with pytest.raises(ErrorServicioVoz):
+            self.v.validar(b"x" * 100, "audio/webm", 100)
+        assert self.v.validar(b"x" * 100, "audio/webm;codecs=opus", 3000).nombre == "voz.webm"
+
+    def test_wav_danado(self):
+        with pytest.raises(ErrorServicioVoz):
+            self.v.validar(b"RIFF0000WAVEbasura", "audio/wav", None)
+
+
+def test_limitador_por_persona():
+    limitador = LimitadorPeticiones(maximo=2, ventana_s=60)
+    assert limitador.permitir("1", 0) and limitador.permitir("1", 1)
+    assert not limitador.permitir("1", 2)
+    assert limitador.permitir("2", 2)  # otra persona no se ve afectada
+    assert limitador.permitir("1", 61)  # la ventana se libera
+
+
+def test_alucinaciones_de_whisper():
+    assert ProveedorGroq.es_alucinacion("¡Gracias por ver el video!")
+    assert ProveedorGroq.es_alucinacion("Subtítulos realizados por la comunidad de Amara.org")
+    assert not ProveedorGroq.es_alucinacion("gira a la izquierda")
+
+
+def test_instruccion_usa_solo_el_catalogo_real():
+    texto = ConstructorInstruccion().construir(CATALOGO)
+    assert "CABINA_DERECHA" in texto and "SUBIR_BRAZO" in texto
+    assert "SUBIR_PALA" not in texto and "ABRIR_PALA" not in texto
+
+
+# ============================================================ endpoint (con dobles)
+class ProveedorFalso(ProveedorIA):
+    nombre = "gemini"
+    respuesta: object = '{"valido": true, "transcripcion": "avanza", "codigo": "AVANZAR", "duracion_ms": 600}'
+    llamadas = 0
+
+    @property
+    def modelo(self):
+        return "falso"
+
+    @property
+    def configurado(self):
+        return True
+
+    def _responder(self):
+        ProveedorFalso.llamadas += 1
+        if isinstance(self.respuesta, Exception):
+            raise self.respuesta
+        if self.respuesta == "lento":
+            time.sleep(2)
+        return ResultadoProveedor(texto_json=str(self.respuesta))
+
+    def interpretar_audio(self, audio, instruccion):
+        return self._responder()
+
+    def interpretar_texto(self, texto, instruccion):
+        return self._responder()
+
+
+class ApiFalsa:
+    async def identidad(self, token):
+        if token != "token-prueba":
+            raise ErrorServicioVoz(401, "sesion", "Sesión vencida o inválida")
+        return {"id_usuario": 3}
+
+    async def catalogo(self, token, id_vehiculo):
+        if id_vehiculo != 1:
+            raise ErrorServicioVoz(403, "permiso", "No tienes acceso a ese vehículo")
+        return CATALOGO
+
+
+@pytest.fixture
+def cliente():
+    ProveedorFalso.respuesta = '{"valido": true, "transcripcion": "avanza", "codigo": "AVANZAR", "duracion_ms": 600}'
+    config = Configuracion(cors_origins=["https://quetzali-vit.github.io"], ia_timeout_s=1, limite_por_minuto=5)
+    app = crear_app(config, registro=RegistroProveedores(ProveedorFalso()), api=ApiFalsa())
+    with TestClient(app) as c:
+        yield c
+
+
+AUTH = {"Authorization": "Bearer token-prueba"}
+
+
+def pedir(cliente, datos=None, archivos=None, headers=AUTH):
+    return cliente.post("/voice/interpret", data={"proveedor": "gemini", "id_vehiculo": "1", **(datos or {})},
+                        files=archivos, headers=headers)
+
+
+class TestEndpoint:
+    def test_texto_de_prueba_devuelve_propuesta(self, cliente):
+        r = pedir(cliente, {"texto": "avanza"})
+        assert r.status_code == 200
+        cuerpo = r.json()
+        assert cuerpo["valido"] and cuerpo["codigo"] == "AVANZAR" and cuerpo["duracion_ms"] == 600
+        assert cuerpo["id_vehiculo"] == 1 and cuerpo["latencia_ms"] >= 0
+
+    def test_audio_wav(self, cliente):
+        r = pedir(cliente, archivos={"audio": ("voz.wav", wav(1), "audio/wav")})
+        assert r.status_code == 200 and r.json()["codigo"] == "AVANZAR"
+
+    def test_audio_en_silencio_no_llama_a_la_ia(self, cliente):
+        ProveedorFalso.llamadas = 0
+        r = pedir(cliente, archivos={"audio": ("voz.wav", wav(1, amplitud=10), "audio/wav")})
+        assert r.status_code == 422 and r.json()["tipo"] == "silencio" and ProveedorFalso.llamadas == 0
+
+    def test_sin_sesion(self, cliente):
+        r = pedir(cliente, {"texto": "avanza"}, headers={})
+        assert r.status_code == 401 and r.json()["tipo"] == "sesion"
+
+    def test_vehiculo_ajeno(self, cliente):
+        r = pedir(cliente, {"texto": "avanza", "id_vehiculo": "2"})
+        assert r.status_code == 403
+
+    def test_audio_y_texto_a_la_vez_o_ninguno(self, cliente):
+        assert pedir(cliente, {"texto": "avanza"}, {"audio": ("v.wav", wav(1), "audio/wav")}).status_code == 422
+        assert pedir(cliente).status_code == 422
+
+    def test_proveedor_no_permitido(self, cliente):
+        assert pedir(cliente, {"texto": "avanza", "proveedor": "openai"}).status_code == 422
+
+    def test_cuota_agotada_429(self, cliente):
+        ProveedorFalso.respuesta = CuotaAgotada("Cuota gratuita agotada")
+        r = pedir(cliente, {"texto": "avanza"})
+        assert r.status_code == 429 and r.json()["tipo"] == "cuota"
+
+    def test_timeout_de_la_ia(self, cliente):
+        ProveedorFalso.respuesta = "lento"
+        r = pedir(cliente, {"texto": "avanza"})
+        assert r.status_code == 504 and r.json()["tipo"] == "timeout"
+        ProveedorFalso.respuesta = TiempoAgotado("Groq no respondió a tiempo")
+        assert pedir(cliente, {"texto": "avanza"}).status_code == 504
+
+    def test_json_invalido_502(self, cliente):
+        ProveedorFalso.respuesta = "esto no es json"
+        r = pedir(cliente, {"texto": "avanza"})
+        assert r.status_code == 502 and r.json()["tipo"] == "json_invalido"
+
+    def test_propuesta_peligrosa_se_rechaza_con_200(self, cliente):
+        ProveedorFalso.respuesta = json.dumps({"valido": True, "transcripcion": "no avances", "codigo": "AVANZAR",
+                                               "duracion_ms": 600})
+        cuerpo = pedir(cliente, {"texto": "no avances"}).json()
+        assert cuerpo["valido"] is False and cuerpo["codigo"] is None and cuerpo["motivo"]
+
+    def test_limite_por_minuto(self, cliente):
+        codigos = [pedir(cliente, {"texto": "avanza"}).status_code for _ in range(6)]
+        assert codigos[:5] == [200] * 5 and codigos[5] == 429
+
+    def test_cors_solo_origen_pages(self, cliente):
+        bueno = cliente.options("/voice/interpret", headers={"Origin": "https://quetzali-vit.github.io",
+                                                             "Access-Control-Request-Method": "POST",
+                                                             "Access-Control-Request-Private-Network": "true"})
+        assert bueno.status_code == 200, bueno.text
+        assert bueno.headers.get("access-control-allow-origin") == "https://quetzali-vit.github.io"
+        assert bueno.headers.get("access-control-allow-private-network") == "true"
+        malo = cliente.options("/voice/interpret", headers={"Origin": "https://otro-sitio.com",
+                                                            "Access-Control-Request-Method": "POST"})
+        assert "access-control-allow-origin" not in malo.headers
+
+    def test_cuerpo_demasiado_grande(self, cliente):
+        r = pedir(cliente, archivos={"audio": ("v.webm", b"0" * (3 * 1024 * 1024), "audio/webm")})
+        assert r.status_code == 413

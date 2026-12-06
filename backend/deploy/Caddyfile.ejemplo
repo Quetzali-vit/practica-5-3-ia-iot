@@ -1,0 +1,15 @@
+# Fragmento para el Caddyfile que YA publica la API en EC2 (no se cambia la API).
+# Solo se agrega la ruta /voice/* hacia el servicio auxiliar en 127.0.0.1:8001.
+# El puerto 8001 NO se abre en el grupo de seguridad: solo Caddy (HTTPS) lo alcanza.
+
+quetzali-iot.duckdns.org {
+	handle /voice/* {
+		reverse_proxy 127.0.0.1:8001
+	}
+	handle {
+		# Lo que ya estaba: las 21 APIs (uvicorn en 8000) con HTTPS y WSS
+		reverse_proxy 127.0.0.1:8000
+	}
+}
+
+# Después de editar:  caddy validate --config Caddyfile   y   caddy reload --config Caddyfile
