@@ -1,0 +1,401 @@
+// Validación y arbitraje de comandos (sin DOM ni red).
+//
+// La IA solo PROPONE. Aquí se valida la propuesta contra el catálogo real (tipo, código,
+// rango) aunque el servidor ya la haya validado, y el CommandController decide cuándo sale
+// una orden: confirmación explícita, una sola orden por confirmación, un movimiento activo,
+// DETENER prioritario sin IA, desarme ante fallos y respuestas tardías ignoradas.
+
+import { CONFIG, tipoDeComando } from "./config.js";
+
+export const ESTADOS = Object.freeze({
+  DESARMADO: "DESARMADO",
+  LISTO: "LISTO",               // habilitado y esperando una instrucción
+  GRABANDO: "GRABANDO",
+  INTERPRETANDO: "INTERPRETANDO",
+  PROPUESTA: "PROPUESTA",
+  CONFIRMADO: "CONFIRMADO",     // orden confirmada: en envío o en pulso
+  ERROR: "ERROR",
+});
+
+/** Minúsculas, sin acentos ni signos. */
+export function normalizar(texto) {
+  return String(texto ?? "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^a-z0-9ñ ]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Negación y varias órdenes en una frase (independiente del modelo). Misma regla que el backend. */
+export class GuardiaTexto {
+  static NEGACIONES = new Set(["no", "nunca", "jamas", "tampoco", "ni"]);
+  static CONECTORES = [" y luego ", " y despues ", " despues ", " luego ", " entonces ", " mientras ", " y tambien "];
+  static FAMILIAS = [
+    /\b(avanz|adelant|sigue|camina|arranca)/, /\b(retroced|atras|reversa|regresa|recula)/,
+    /\b(izquierda|derecha)/, /\b(sube|subir|levanta|eleva|alza)/, /\b(baja|bajar|desciende|descender)/,
+    /\b(deten|parate|alto|frena|stop|quieto)/, /\b(sonido|bocina|claxon|pita|suena)/, /\b(luz|luces|foco)/,
+    /\b(enciende|prende|apaga)/,
+  ];
+
+  static negada(texto) {
+    return normalizar(texto).split(" ").some((p) => GuardiaTexto.NEGACIONES.has(p));
+  }
+
+  static multiple(texto) {
+    const norma = ` ${normalizar(texto)} `;
+    if (GuardiaTexto.CONECTORES.some((c) => norma.includes(c))) return true;
+    const familias = GuardiaTexto.FAMILIAS.filter((f) => f.test(norma)).length;
+    return familias >= 2 && norma.includes(" y ");
+  }
+}
+
+/** Valida el JSON de la IA contra el catálogo real. */
+export class ValidadorPropuesta {
+  static PATRON = /^[A-Z][A-Z0-9_]{1,59}$/;
+  #catalogo;
+
+  /** @param {{codigo: number, nombre: string, activo?: boolean}[]} catalogo */
+  constructor(catalogo) {
+    this.#catalogo = catalogo.filter((c) => c.activo !== false);
+  }
+
+  /**
+   * @returns {{ok: boolean, motivo: string, comando: object|null, duracionMs: number, transcripcion: string}}
+   */
+  validar(json) {
+    const rechazo = (motivo, transcripcion = "") => ({ ok: false, motivo, comando: null, duracionMs: 0, transcripcion });
+    if (!json || typeof json !== "object" || Array.isArray(json)) return rechazo("Respuesta sin forma de objeto JSON");
+    const { valido, transcripcion, codigo, duracion_ms: duracion } = json;
+    if (typeof valido !== "boolean") return rechazo("«valido» no es booleano");
+    if (typeof transcripcion !== "string") return rechazo("«transcripcion» no es texto");
+    if (codigo !== null && typeof codigo !== "string") return rechazo("«codigo» no es texto ni null", transcripcion);
+    if (!Number.isInteger(duracion)) return rechazo("«duracion_ms» no es entero", transcripcion);
+
+    if (!valido) return rechazo(json.motivo || "No es una orden válida del catálogo", transcripcion);
+    if (!transcripcion.trim()) return rechazo("Sin transcripción (silencio)", transcripcion);
+    if (!codigo || !ValidadorPropuesta.PATRON.test(codigo)) return rechazo("Código con formato no permitido", transcripcion);
+    const comando = this.#catalogo.find((c) => c.nombre === codigo);
+    if (!comando) return rechazo(`${codigo} no está en el catálogo del vehículo`, transcripcion);
+    if (duracion < CONFIG.DURACION_MIN_MS || duracion > CONFIG.DURACION_MAX_MS) {
+      return rechazo(`Duración fuera de rango (${CONFIG.DURACION_MIN_MS}–${CONFIG.DURACION_MAX_MS} ms)`, transcripcion);
+    }
+    if (GuardiaTexto.negada(transcripcion)) return rechazo("La frase tiene una negación", transcripcion);
+    if (GuardiaTexto.multiple(transcripcion)) return rechazo("La frase tiene varias órdenes", transcripcion);
+    return { ok: true, motivo: "", comando: { codigo: comando.codigo, nombre: comando.nombre }, duracionMs: duracion, transcripcion };
+  }
+}
+
+/**
+ * Adaptador de envío por REST (21 APIs). CONTROL puede dar otro adaptador con el mismo
+ * método `enviar(comando, signal)` (su coordinador) sin cambiar este archivo (DIP).
+ */
+export class AdaptadorComandosRest {
+  #api;
+  #idVehiculo;
+
+  /** @param {{enviarComando: Function}} api  @param {() => number} idVehiculo */
+  constructor(api, idVehiculo) {
+    this.#api = api;
+    this.#idVehiculo = idVehiculo;
+  }
+
+  enviar(comando, signal) {
+    return this.#api.enviarComando(this.#idVehiculo(), comando.codigo, signal);
+  }
+}
+
+/** Modo local: no llama a la red; simula la aceptación para practicar el flujo. */
+export class AdaptadorSimulado {
+  async enviar(comando) {
+    return { status: "simulado", datos: { comando: comando.nombre, codigo: comando.codigo } };
+  }
+}
+
+export class CommandController {
+  #real;
+  #simulado;
+  #onCambio;
+  #onRegistro;
+  #programar;
+  #desprogramar;
+  #ahora;
+  #estado = ESTADOS.DESARMADO;
+  #modo = "local";
+  #motivo = "Inicia desarmado: habilítalo para usar la voz";
+  #propuesta = null;
+  #secuencia = 0;
+  #ultimoStop = 0;
+  #activo = null;          // { id, comando, pulso }
+  #caducidad = null;
+  #catalogo = [];
+
+  /**
+   * @param {{real: {enviar: Function}, simulado?: {enviar: Function},
+   *          onCambio?: (estado: object) => void, onRegistro?: (tipo: string, texto: string, datos?: object) => void,
+   *          programar?: Function, desprogramar?: Function, ahora?: () => number}} deps
+   */
+  constructor({ real, simulado = new AdaptadorSimulado(), onCambio = () => {}, onRegistro = () => {},
+    programar = (fn, ms) => setTimeout(fn, ms), desprogramar = (id) => clearTimeout(id), ahora = () => Date.now() }) {
+    this.#real = real;
+    this.#simulado = simulado;
+    this.#onCambio = onCambio;
+    this.#onRegistro = onRegistro;
+    this.#programar = programar;
+    this.#desprogramar = desprogramar;
+    this.#ahora = ahora;
+  }
+
+  // ------------------------------------------------------------------ lectura
+  get estado() { return this.#estado; }
+  get modo() { return this.#modo; }
+  get habilitado() { return ![ESTADOS.DESARMADO, ESTADOS.ERROR].includes(this.#estado); }
+  get propuesta() { return this.#propuesta; }
+  get activo() { return this.#activo; }
+
+  instantanea() {
+    return {
+      estado: this.#estado, modo: this.#modo, motivo: this.#motivo, habilitado: this.habilitado,
+      propuesta: this.#propuesta, activo: this.#activo,
+    };
+  }
+
+  set catalogo(lista) {
+    this.#catalogo = Array.isArray(lista) ? lista : [];
+  }
+
+  // ------------------------------------------------------------------ habilitar / desarmar
+  /**
+   * Habilitación explícita. En modo real exige sesión, catálogo y WSS en línea.
+   * @param {{sesion: boolean, wss: boolean}} condiciones
+   */
+  habilitar({ sesion, wss }) {
+    if (!this.#catalogo.length) return this.#negar("Sin catálogo del vehículo");
+    if (this.#modo === "real" && !sesion) return this.#negar("Modo real: inicia sesión primero");
+    if (this.#modo === "real" && !wss) return this.#negar("Modo real: espera a que el WSS esté en línea");
+    this.#cambiar(ESTADOS.LISTO, this.#modo === "real" ? "Listo · las órdenes confirmadas se envían a la API" : "Listo · modo local (no se envía nada)");
+    this.#onRegistro("info", `Control por voz habilitado (${this.#modo === "real" ? "modo real" : "modo local"})`);
+    return { ok: true };
+  }
+
+  desarmar(motivo = "Desarmado") {
+    if (this.#activo) {
+      // Hay un pulso en curso: desarmar implica detenerlo
+      this.detener(motivo, { conSesion: this.#modo === "real" });
+      return;
+    }
+    this.#invalidarPropuesta();
+    if (this.#estado !== ESTADOS.DESARMADO) this.#onRegistro("aviso", `Desarmado: ${motivo}`);
+    this.#cambiar(ESTADOS.DESARMADO, motivo);
+  }
+
+  /** Cambiar de modo cancela la propuesta y desarma (no hay reanudación automática). */
+  cambiarModo(modo) {
+    if (modo !== "local" && modo !== "real") return;
+    if (modo === this.#modo) return;
+    if (this.#activo) this.detener("cambio de modo", { conSesion: this.#modo === "real" });
+    this.#modo = modo;
+    this.desarmar(`Cambio a modo ${modo === "real" ? "real" : "local"}: vuelve a habilitar`);
+  }
+
+  // ------------------------------------------------------------------ voz
+  puedeGrabar() {
+    return this.#estado === ESTADOS.LISTO;
+  }
+
+  iniciarGrabacion() {
+    if (!this.puedeGrabar()) return false;
+    this.#cambiar(ESTADOS.GRABANDO, "Grabando… di una sola orden");
+    return true;
+  }
+
+  iniciarInterpretacion() {
+    if (![ESTADOS.GRABANDO, ESTADOS.LISTO].includes(this.#estado)) return false;
+    this.#cambiar(ESTADOS.INTERPRETANDO, "Interpretando con IA…");
+    return true;
+  }
+
+  /** Cancelar grabación, interpretación o propuesta. Vuelve a LISTO sin enviar nada. */
+  cancelar(motivo = "Cancelado por la persona") {
+    if (![ESTADOS.GRABANDO, ESTADOS.INTERPRETANDO, ESTADOS.PROPUESTA].includes(this.#estado)) return;
+    this.#invalidarPropuesta();
+    this.#cambiar(ESTADOS.LISTO, motivo);
+    this.#onRegistro("info", motivo);
+  }
+
+  /**
+   * Llega la respuesta de la IA. Solo se toma si se estaba interpretando (si no, es tardía).
+   * @returns {{ok: boolean, motivo?: string}}
+   */
+  recibirPropuesta(json) {
+    if (this.#estado !== ESTADOS.INTERPRETANDO) {
+      this.#onRegistro("aviso", "Respuesta de la IA tardía: se ignora");
+      return { ok: false, motivo: "tardía" };
+    }
+    const resultado = new ValidadorPropuesta(this.#catalogo).validar(json);
+    if (!resultado.ok) {
+      this.#cambiar(ESTADOS.LISTO, `Rechazada: ${resultado.motivo}`);
+      this.#onRegistro("rechazo", `Propuesta rechazada (sin movimiento): ${resultado.motivo}`);
+      return { ok: false, motivo: resultado.motivo };
+    }
+    this.#propuesta = {
+      id: ++this.#secuencia,
+      comando: resultado.comando,
+      tipo: tipoDeComando(resultado.comando.nombre),
+      duracionMs: resultado.duracionMs,
+      transcripcion: resultado.transcripcion,
+      vence: this.#ahora() + CONFIG.PROPUESTA_VIGENCIA_MS,
+    };
+    this.#caducidad = this.#programar(() => this.cancelar("La propuesta caducó sin confirmar"), CONFIG.PROPUESTA_VIGENCIA_MS);
+    this.#cambiar(ESTADOS.PROPUESTA, "Revisa la propuesta y confirma");
+    this.#onRegistro("propuesta", `Propuesta: ${resultado.comando.nombre} (${resultado.comando.codigo}) · ${resultado.duracionMs} ms`);
+    return { ok: true };
+  }
+
+  /** Error de IA, cuota, timeout o JSON inválido: invalida y desarma. No reintenta. */
+  falla(motivo) {
+    this.#invalidarPropuesta();
+    this.#cambiar(ESTADOS.ERROR, motivo);
+    this.#onRegistro("error", `${motivo} · desarmado (vuelve a habilitar a mano)`);
+  }
+
+  // ------------------------------------------------------------------ confirmar y enviar
+  /**
+   * Confirmación explícita de la propuesta vigente. Envía UNA sola orden.
+   * @returns {Promise<{ok: boolean, motivo?: string, status?: number|string, datos?: object}>}
+   */
+  async confirmar(idPropuesta) {
+    const propuesta = this.#propuesta;
+    if (this.#estado !== ESTADOS.PROPUESTA || !propuesta || propuesta.id !== idPropuesta) {
+      return { ok: false, motivo: "No hay una propuesta vigente con ese número" };
+    }
+    if (this.#ahora() > propuesta.vence) {
+      this.cancelar("La propuesta caducó sin confirmar");
+      return { ok: false, motivo: "caducada" };
+    }
+    this.#desprogramar(this.#caducidad);
+    this.#propuesta = null;
+    const id = ++this.#secuencia;
+    this.#activo = { id, comando: propuesta.comando, tipo: propuesta.tipo, duracionMs: propuesta.duracionMs, pulso: null };
+    this.#cambiar(ESTADOS.CONFIRMADO, `Enviando ${propuesta.comando.nombre}…`);
+    const adaptador = this.#modo === "real" ? this.#real : this.#simulado;
+
+    let resultado;
+    try {
+      resultado = await adaptador.enviar(propuesta.comando);
+    } catch (error) {
+      if (id < this.#ultimoStop) return { ok: false, motivo: "superado" };
+      this.#activo = null;
+      this.falla(`Falló el envío de ${propuesta.comando.nombre}: ${error?.message || "error"}`);
+      // Solo se intenta STOP si la API sigue respondiendo (hubo respuesta HTTP)
+      if (error?.status > 0) this.#enviarStop("respaldo");
+      return { ok: false, motivo: "error", error };
+    }
+
+    if (id < this.#ultimoStop) {
+      // Respuesta tardía de una orden previa a DETENER: no se reanuda; se reafirma la parada
+      this.#onRegistro("aviso", `Respuesta tardía de ${propuesta.comando.nombre} después de DETENER: se ignora`);
+      if (this.#modo === "real") this.#enviarStop("respaldo");
+      return { ok: false, motivo: "superado" };
+    }
+
+    const etiqueta = this.#modo === "real" ? `HTTP ${resultado.status} aceptado` : "simulado (modo local, no se envió)";
+    this.#onRegistro("http", `${propuesta.comando.nombre} (${propuesta.comando.codigo}): ${etiqueta}`, resultado.datos);
+
+    if (["desplazamiento", "mecanismo"].includes(propuesta.tipo)) {
+      // Pulso acotado: tras duracion_ms se manda DETENER (un solo movimiento activo)
+      this.#cambiar(ESTADOS.CONFIRMADO, `${propuesta.comando.nombre} · pulso de ${propuesta.duracionMs} ms`);
+      this.#activo.pulso = this.#programar(() => this.#finPulso(id), propuesta.duracionMs);
+    } else {
+      this.#activo = null;
+      this.#cambiar(ESTADOS.LISTO, `${propuesta.comando.nombre} ${this.#modo === "real" ? "enviado" : "simulado"}`);
+    }
+    return { ok: true, status: resultado.status, datos: resultado.datos };
+  }
+
+  async #finPulso(id) {
+    if (!this.#activo || this.#activo.id !== id) return;
+    const comando = this.#activo.comando;
+    this.#activo = null;
+    const ok = await this.#enviarStop("pulso");
+    if (this.#estado === ESTADOS.CONFIRMADO) {
+      this.#cambiar(ESTADOS.LISTO, ok ? `Fin del pulso de ${comando.nombre}` : "No se pudo confirmar DETENER");
+    }
+  }
+
+  // ------------------------------------------------------------------ DETENER
+  /**
+   * DETENER directo, sin IA. Cancela grabación/propuesta/pulso, desarma y envía DETENER.
+   * Siempre se intenta por REST si hay adaptador real disponible (`conSesion`).
+   */
+  async detener(fuente = "boton", { conSesion = this.#modo === "real" } = {}) {
+    this.#ultimoStop = ++this.#secuencia;
+    if (this.#activo?.pulso) this.#desprogramar(this.#activo.pulso);
+    this.#activo = null;
+    this.#invalidarPropuesta();
+    this.#cambiar(ESTADOS.DESARMADO, `DETENER (${fuente}): desarmado`);
+    if (!conSesion) {
+      this.#onRegistro("stop", "DETENER simulado (modo local o sin sesión)");
+      return { ok: true, simulado: true };
+    }
+    const ok = await this.#enviarStop(fuente, true);
+    return { ok };
+  }
+
+  async #enviarStop(fuente, forzarReal = false) {
+    const detener = this.#catalogo.find((c) => c.nombre === CONFIG.COMANDO_DETENER);
+    if (!detener) {
+      this.#onRegistro("error", "El catálogo no tiene DETENER");
+      return false;
+    }
+    const adaptador = this.#modo === "real" || forzarReal ? this.#real : this.#simulado;
+    try {
+      const r = await adaptador.enviar({ codigo: detener.codigo, nombre: detener.nombre });
+      this.#onRegistro("stop", `DETENER (${detener.codigo}) · ${fuente}: ${r.status === "simulado" ? "simulado" : `HTTP ${r.status}`}`, r.datos);
+      return true;
+    } catch (error) {
+      this.#onRegistro("error", `DETENER (${fuente}) falló: ${error?.message || "error"}`);
+      return false;
+    }
+  }
+
+  // ------------------------------------------------------------------ eventos de seguridad
+  /** WSS perdido: invalida y desarma (en modo real). No reenvía nada al reconectar. */
+  perdidaWss() {
+    if (this.#modo !== "real" || !this.habilitado) return;
+    const habiaMovimiento = Boolean(this.#activo);
+    this.falla("Se perdió el WSS");
+    if (habiaMovimiento) this.detener("perdida_wss", { conSesion: true });
+  }
+
+  /** Pantalla oculta o cambio de pestaña: cancela y desarma. */
+  paginaOculta() {
+    if (!this.habilitado) return;
+    if (this.#activo) {
+      this.detener("pantalla_oculta");
+      return;
+    }
+    this.desarmar("La página se ocultó");
+  }
+
+  // ------------------------------------------------------------------ internos
+  #invalidarPropuesta() {
+    this.#desprogramar(this.#caducidad);
+    this.#caducidad = null;
+    this.#propuesta = null;
+  }
+
+  #negar(motivo) {
+    this.#onRegistro("aviso", `No se habilitó: ${motivo}`);
+    this.#motivo = motivo;
+    this.#onCambio(this.instantanea());
+    return { ok: false, motivo };
+  }
+
+  #cambiar(estado, motivo) {
+    this.#estado = estado;
+    this.#motivo = motivo;
+    this.#onCambio(this.instantanea());
+  }
+}

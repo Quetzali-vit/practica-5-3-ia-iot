@@ -1,0 +1,198 @@
+/* Práctica 5.3 · IA para IoT — control por voz.
+   Móvil primero; en escritorio dos columnas. Contraste AA y foco visible. */
+
+:root {
+  --fondo: #0b1220;
+  --panel: #111a2c;
+  --borde: #26324a;
+  --texto: #e7edf7;
+  --texto-suave: #a9b6cc;
+  --acento: #22d3ee;
+  --ok: #34d399;
+  --aviso: #fbbf24;
+  --error: #f87171;
+  --foco: #facc15;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --fondo: #f4f7fb;
+    --panel: #ffffff;
+    --borde: #cfd8e6;
+    --texto: #0f172a;
+    --texto-suave: #475569;
+    --acento: #0e7490;
+    --ok: #047857;
+    --aviso: #92400e;
+    --error: #b91c1c;
+    --foco: #854d0e;
+  }
+}
+
+body {
+  background: var(--fondo);
+  color: var(--texto);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+.text-secondary { color: var(--texto-suave) !important; }
+
+/* hidden gana siempre (Bootstrap .d-flex usa !important) */
+[hidden] { display: none !important; }
+
+:focus-visible {
+  outline: 3px solid var(--foco) !important;
+  outline-offset: 2px;
+  box-shadow: none !important;
+}
+
+.skip { position: absolute; left: 8px; top: -48px; }
+.skip:focus { top: 8px; z-index: 10; background: var(--panel); color: var(--texto); }
+
+.cabecera { border-bottom: 1px solid var(--borde); padding-top: 12px; padding-bottom: 12px; }
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--borde);
+  border-radius: 14px;
+  padding: 14px;
+}
+
+/* ---------- indicadores API / RDS / WSS / IA */
+.indicador {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: .8rem;
+  border: 1px solid var(--borde);
+  border-radius: 999px;
+  padding: 3px 10px;
+  background: var(--panel);
+}
+.indicador b { font-weight: 600; }
+.punto { width: 9px; height: 9px; border-radius: 50%; background: var(--texto-suave); }
+.indicador[data-estado="ok"] .punto { background: var(--ok); }
+.indicador[data-estado="aviso"] .punto { background: var(--aviso); }
+.indicador[data-estado="error"] .punto { background: var(--error); }
+
+/* ---------- estado */
+.chip-estado {
+  font-weight: 700;
+  letter-spacing: .04em;
+  font-size: .85rem;
+  border-radius: 999px;
+  padding: 4px 12px;
+  border: 2px solid var(--borde);
+}
+.chip-estado[data-estado="DESARMADO"] { color: var(--texto-suave); }
+.chip-estado[data-estado="LISTO"] { color: var(--ok); border-color: var(--ok); }
+.chip-estado[data-estado="GRABANDO"] { color: var(--error); border-color: var(--error); animation: latido 1s infinite; }
+.chip-estado[data-estado="INTERPRETANDO"] { color: var(--acento); border-color: var(--acento); }
+.chip-estado[data-estado="PROPUESTA"] { color: var(--aviso); border-color: var(--aviso); }
+.chip-estado[data-estado="CONFIRMADO"] { color: var(--acento); border-color: var(--acento); }
+.chip-estado[data-estado="ERROR"] { color: #fff; background: var(--error); border-color: var(--error); }
+
+@keyframes latido { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .chip-estado { animation: none !important; } }
+
+/* ---------- micrófono */
+.microfono canvas {
+  width: 100%;
+  height: 96px;
+  display: block;
+  background: color-mix(in srgb, var(--fondo) 70%, transparent);
+  border: 1px solid var(--borde);
+  border-radius: 10px;
+}
+.progress { height: 6px; background: var(--borde); }
+.progress-bar { background: var(--acento); transition: none; }
+
+#btn-grabar, #btn-finalizar, #btn-cancelar { min-height: 48px; font-weight: 600; }
+.btn-outline-light { color: var(--texto); border-color: var(--borde); }
+
+.aviso-voz { color: var(--texto-suave); border-left: 3px solid var(--aviso); padding-left: 8px; }
+
+.texto-prueba summary { cursor: pointer; }
+
+/* ---------- etapas */
+.etapa {
+  display: flex;
+  gap: 10px;
+  padding: 10px 0;
+  border-top: 1px dashed var(--borde);
+}
+.etapa:first-child { border-top: 0; }
+.etapa-num {
+  flex: 0 0 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: .8rem;
+  border: 2px solid var(--borde);
+  color: var(--texto-suave);
+}
+.etapa[data-estado="ok"] .etapa-num { border-color: var(--ok); color: var(--ok); }
+.etapa[data-estado="espera"] .etapa-num { border-color: var(--acento); color: var(--acento); }
+.etapa[data-estado="rechazo"] .etapa-num { border-color: var(--aviso); color: var(--aviso); }
+.etapa[data-estado="error"] .etapa-num { border-color: var(--error); color: var(--error); }
+.etapa p { color: var(--texto-suave); overflow-wrap: anywhere; }
+.json {
+  font-size: .75rem;
+  background: var(--fondo);
+  color: var(--texto);
+  border: 1px solid var(--borde);
+  border-radius: 8px;
+  padding: 8px;
+  white-space: pre-wrap;
+}
+
+/* ---------- DETENER */
+.btn-stop {
+  min-height: 72px;
+  font-size: 1.4rem;
+  font-weight: 800;
+  letter-spacing: .06em;
+}
+
+/* ---------- catálogo y consola */
+.tabla { --bs-table-bg: transparent; --bs-table-color: var(--texto); font-size: .82rem; }
+.tabla th { color: var(--texto-suave); font-weight: 600; }
+.tabla td, .tabla th { border-color: var(--borde); }
+
+.consola {
+  max-height: 320px;
+  overflow-y: auto;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: .76rem;
+}
+.consola li { padding: 2px 0; border-bottom: 1px solid color-mix(in srgb, var(--borde) 50%, transparent); overflow-wrap: anywhere; }
+.consola time { color: var(--texto-suave); margin-right: 6px; }
+.consola [data-tipo="error"] { color: var(--error); }
+.consola [data-tipo="aviso"], .consola [data-tipo="rechazo"] { color: var(--aviso); }
+.consola [data-tipo="http"], .consola [data-tipo="wss"] { color: var(--ok); }
+.consola [data-tipo="stop"] { color: var(--error); font-weight: 600; }
+.consola [data-tipo="propuesta"] { color: var(--acento); }
+
+.form-control, .form-select { background-color: var(--fondo); color: var(--texto); border-color: var(--borde); }
+.form-control::placeholder { color: var(--texto-suave); }
+.form-label, legend { color: var(--texto); }
+
+/* Teléfono y tableta: DETENER fijo abajo, siempre a mano */
+@media (max-width: 991.98px) {
+  body { padding-bottom: 96px; }
+  .panel-stop {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: max(8px, env(safe-area-inset-bottom));
+    z-index: 1030;
+    padding: 8px;
+    box-shadow: 0 -4px 24px rgb(0 0 0 / .35);
+  }
+  .panel-stop p { display: none; }
+  .btn-stop { min-height: 60px; }
+}

@@ -1,0 +1,233 @@
+// Vista: solo muestra y reenvía acciones a la App. Todo texto remoto va con textContent.
+
+import { CONFIG, nombreLegible, tipoDeComando } from "./config.js";
+import { ESTADOS } from "./command-controller.js";
+
+const $ = (selector) => document.querySelector(selector);
+
+export class Ui {
+  static EJEMPLOS = {
+    AVANZAR: "«avanza un poco»", RETROCEDER: "«muévete hacia atrás»", GIRAR_IZQUIERDA: "«gira a la izquierda»",
+    GIRAR_DERECHA: "«da vuelta a la derecha»", SUBIR_BRAZO: "«levanta el brazo»", BAJAR_BRAZO: "«baja el brazo»",
+    CABINA_DERECHA: "«gira la cabina a la derecha»", CABINA_IZQUIERDA: "«cabina a la izquierda»",
+    DETENER: "«detente» / «alto»", ENCENDER_APAGAR: "«enciende el carrito»", SONIDO: "«toca la bocina»",
+    LUZ: "«prende la luz»", AVANZAR_GIRO_IZQUIERDA: "«avanza girando a la izquierda»",
+  };
+
+  #lienzo = $("#onda");
+  #ctx = this.#lienzo.getContext("2d");
+
+  /** Conecta los controles con los manejadores de la App. */
+  enlazar(h) {
+    $("#form-login").addEventListener("submit", (e) => {
+      e.preventDefault();
+      h.login($("#correo").value.trim(), $("#contrasena").value);
+    });
+    $("#btn-salir").addEventListener("click", () => h.salir());
+    $("#vehiculo").addEventListener("change", (e) => h.vehiculo(Number(e.target.value)));
+    $("#proveedor").addEventListener("change", (e) => h.proveedor(e.target.value));
+    document.querySelectorAll('input[name="modo"]').forEach((r) => r.addEventListener("change", (e) => h.modo(e.target.value)));
+    $("#habilitar").addEventListener("change", (e) => h.habilitar(e.target.checked));
+    $("#btn-grabar").addEventListener("click", () => h.grabar());
+    $("#btn-finalizar").addEventListener("click", () => h.finalizar());
+    $("#btn-cancelar").addEventListener("click", () => h.cancelar());
+    $("#btn-confirmar").addEventListener("click", () => h.confirmar());
+    $("#btn-rechazar").addEventListener("click", () => h.cancelar());
+    $("#form-texto").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const texto = $("#texto").value.trim();
+      if (texto) h.texto(texto);
+    });
+    $("#btn-detener").addEventListener("click", () => h.detener("botón"));
+    $("#btn-limpiar").addEventListener("click", () => $("#consola").replaceChildren());
+    $("#form-ajustes").addEventListener("submit", (e) => {
+      e.preventDefault();
+      h.vozUrl($("#voz-url").value.trim());
+    });
+    $("#btn-reconectar").addEventListener("click", () => h.reconectar());
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        h.detener("tecla Esc");
+      }
+    });
+  }
+
+  // ------------------------------------------------------------------ sesión
+  mostrarSesion(usuario) {
+    $("#form-login").hidden = Boolean(usuario);
+    $("#sesion-activa").hidden = !usuario;
+    $("#sesion-nombre").textContent = usuario?.nombre ?? "—";
+    $("#sesion-rol").textContent = usuario?.rol ? `(${usuario.rol})` : "";
+    if (!usuario) $("#contrasena").value = "";
+  }
+
+  ocupadoLogin(ocupado) {
+    $("#btn-entrar").disabled = ocupado;
+  }
+
+  llenarVehiculos(lista, seleccionado) {
+    const select = $("#vehiculo");
+    select.replaceChildren(...lista.map((v) => {
+      const opcion = document.createElement("option");
+      opcion.value = String(v.id_vehiculo);
+      opcion.textContent = `${v.id_vehiculo} · ${v.nombre ?? "Vehículo"}${v.modelo ? ` · ${v.modelo}` : ""}`;
+      opcion.selected = v.id_vehiculo === seleccionado;
+      return opcion;
+    }));
+  }
+
+  llenarProveedores(lista, valor) {
+    $("#proveedor").replaceChildren(...lista.map((p) => {
+      const opcion = document.createElement("option");
+      opcion.value = p.valor;
+      opcion.textContent = p.etiqueta;
+      opcion.selected = p.valor === valor;
+      return opcion;
+    }));
+  }
+
+  vozUrl(url) {
+    $("#voz-url").value = url;
+  }
+
+  // ------------------------------------------------------------------ indicadores
+  /** @param {"api"|"rds"|"wss"|"ia"} nombre @param {"ok"|"aviso"|"error"|"sin_verificar"} estado */
+  indicador(nombre, estado, texto) {
+    const li = $(`#ind-${nombre}`);
+    li.dataset.estado = estado;
+    li.querySelector("b").textContent = texto;
+    li.title = `${nombre.toUpperCase()}: ${texto}`;
+  }
+
+  // ------------------------------------------------------------------ estado y botones
+  /**
+   * @param {object} s instantánea del CommandController
+   * @param {{grabando: boolean, catalogo: boolean, audioProveedor: boolean, microfono: boolean, sesion: boolean}} c
+   */
+  estado(s, c) {
+    const chip = $("#estado");
+    chip.dataset.estado = s.estado;
+    chip.textContent = s.estado === ESTADOS.CONFIRMADO ? "CONFIRMADO" : s.estado;
+    $("#estado-motivo").textContent = s.motivo;
+    $("#habilitar").checked = s.habilitado;
+    $("#habilitar").disabled = !c.catalogo;
+    document.querySelector(`input[name="modo"][value="${s.modo}"]`).checked = true;
+
+    const listo = s.estado === ESTADOS.LISTO;
+    $("#btn-grabar").disabled = !(listo && c.microfono && c.audioProveedor);
+    $("#btn-finalizar").disabled = s.estado !== ESTADOS.GRABANDO;
+    $("#btn-cancelar").disabled = ![ESTADOS.GRABANDO, ESTADOS.INTERPRETANDO, ESTADOS.PROPUESTA].includes(s.estado);
+    $("#btn-texto").disabled = !listo;
+    $("#btn-detener").disabled = false;
+
+    const conPropuesta = s.estado === ESTADOS.PROPUESTA && s.propuesta;
+    $("#caja-confirmar").hidden = !conPropuesta;
+    $("#btn-confirmar").textContent = conPropuesta
+      ? `Confirmar ${nombreLegible(s.propuesta.comando.nombre)} (${s.propuesta.comando.codigo})${s.modo === "local" ? " · simulado" : ""}`
+      : "Confirmar";
+    $("#grabacion-estado").textContent = s.estado === ESTADOS.GRABANDO ? "● Grabando (máx. 8 s)" : "Micrófono apagado";
+  }
+
+  enfocarConfirmar() {
+    $("#btn-confirmar").focus();
+  }
+
+  vigencia(segundos) {
+    $("#vigencia").textContent = segundos > 0 ? `La propuesta vence en ${segundos} s` : "";
+  }
+
+  // ------------------------------------------------------------------ audio
+  onda(muestras) {
+    const { width: ancho, height: alto } = this.#lienzo;
+    const ctx = this.#ctx;
+    ctx.clearRect(0, 0, ancho, alto);
+    ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--acento") || "#22d3ee";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    if (!muestras.length) {
+      ctx.moveTo(0, alto / 2);
+      ctx.lineTo(ancho, alto / 2);
+    } else {
+      const paso = ancho / muestras.length;
+      muestras.forEach((v, i) => {
+        const y = alto / 2 - v * (alto / 2) * 0.9;
+        if (i === 0) ctx.moveTo(0, y);
+        else ctx.lineTo(i * paso, y);
+      });
+    }
+    ctx.stroke();
+  }
+
+  tiempo(ms) {
+    const segundos = Math.min(ms, CONFIG.GRABACION_MAX_MS) / 1000;
+    $("#grabacion-tiempo").textContent = segundos.toFixed(1);
+    const barra = $("#grabacion-barra");
+    barra.setAttribute("aria-valuenow", segundos.toFixed(1));
+    barra.firstElementChild.style.width = `${(segundos / (CONFIG.GRABACION_MAX_MS / 1000)) * 100}%`;
+  }
+
+  abrirTextoPrueba(motivo) {
+    $("#texto-prueba").open = true;
+    if (motivo) $("#grabacion-estado").textContent = motivo;
+  }
+
+  // ------------------------------------------------------------------ catálogo
+  catalogo(lista, origen = "") {
+    const cuerpo = $("#catalogo");
+    $("#catalogo-origen").textContent = origen;
+    if (!lista.length) {
+      const fila = document.createElement("tr");
+      const celda = document.createElement("td");
+      celda.colSpan = 4;
+      celda.className = "text-secondary";
+      celda.textContent = "Sin catálogo.";
+      fila.append(celda);
+      cuerpo.replaceChildren(fila);
+      return;
+    }
+    cuerpo.replaceChildren(...[...lista].sort((a, b) => a.codigo - b.codigo).map((c) => {
+      const fila = document.createElement("tr");
+      for (const texto of [String(c.codigo), c.nombre, tipoDeComando(c.nombre), Ui.EJEMPLOS[c.nombre] ?? "—"]) {
+        const celda = document.createElement("td");
+        celda.textContent = texto;
+        fila.append(celda);
+      }
+      if (c.activo === false) fila.classList.add("text-decoration-line-through");
+      return fila;
+    }));
+  }
+
+  // ------------------------------------------------------------------ etapas
+  /** @param {"transcripcion"|"propuesta"|"http"|"wss"} nombre @param {"vacio"|"espera"|"ok"|"rechazo"|"error"} estado */
+  etapa(nombre, estado, texto) {
+    $(`#etapa-${nombre}`).dataset.estado = estado;
+    $(`#r-${nombre}`).textContent = texto;
+  }
+
+  json(objeto) {
+    const pre = $("#r-json");
+    pre.hidden = !objeto;
+    pre.textContent = objeto ? JSON.stringify(objeto, null, 2) : "";
+  }
+
+  limpiarEtapas() {
+    for (const etapa of ["transcripcion", "propuesta", "http", "wss"]) this.etapa(etapa, "vacio", "—");
+    this.json(null);
+  }
+
+  // ------------------------------------------------------------------ consola
+  registro(tipo, texto) {
+    const consola = $("#consola");
+    const li = document.createElement("li");
+    li.dataset.tipo = tipo;
+    const hora = document.createElement("time");
+    const ahora = new Date();
+    hora.dateTime = ahora.toISOString();
+    hora.textContent = ahora.toLocaleTimeString("es-MX", { hour12: false }) + `.${String(ahora.getMilliseconds()).padStart(3, "0")}`;
+    li.append(hora, document.createTextNode(texto));
+    consola.append(li);
+    while (consola.children.length > CONFIG.CONSOLA_MAX) consola.firstElementChild.remove();
+    consola.scrollTop = consola.scrollHeight;
+  }
+}

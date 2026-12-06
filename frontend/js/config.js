@@ -1,0 +1,74 @@
+// Configuración pública de la práctica 5.3 (sin claves ni tokens).
+//
+// Los códigos numéricos NO se escriben aquí: se leen del catálogo real
+// (GET /vehiculos/{id}/comandos). La IA propone un NOMBRE del catálogo y la app
+// busca su código.
+
+const ES_LOCAL = ["localhost", "127.0.0.1", "[::1]"].includes(globalThis.location?.hostname ?? "");
+
+export const CONFIG = Object.freeze({
+  // 21 APIs existentes (FastAPI en AWS EC2, MySQL en RDS)
+  API_BASE_URL: "https://quetzali-iot.duckdns.org",
+  WS_BASE_URL: "wss://quetzali-iot.duckdns.org",
+  VEHICLE_ID_POR_DEFECTO: 1,
+  ORIGEN: "WEB-VOZ",
+
+  // Servicio auxiliar de IA (FastAPI aparte). En EC2 va detrás del proxy HTTPS del mismo dominio,
+  // en la ruta /voice/. En la computadora corre en 127.0.0.1:8001. Se puede cambiar en «Ajustes».
+  VOZ_URL_POR_DEFECTO: ES_LOCAL ? "http://127.0.0.1:8001" : "https://quetzali-iot.duckdns.org",
+  VOZ_RUTA: "/voice/interpret",
+
+  PROVEEDORES: Object.freeze([
+    { valor: "gemini", etiqueta: "Gemini (audio directo)", audio: true },
+    { valor: "groq", etiqueta: "Groq (Whisper + chat)", audio: true },
+    { valor: "local", etiqueta: "Reglas locales · sin IA (solo texto de prueba)", audio: false },
+  ]),
+  PROVEEDOR_POR_DEFECTO: "gemini",
+
+  // Audio
+  GRABACION_MAX_MS: 8000,
+  AUDIO_MAX_BYTES: 2 * 1024 * 1024,
+  WAV_FRECUENCIA: 16000,           // se convierte a WAV mono 16 kHz (Gemini y Whisper lo aceptan)
+  PICO_SILENCIO: 0.02,             // nivel máximo (0–1) por debajo del cual se considera silencio
+  GRABACION_MIN_MS: 400,
+
+  // Contrato de la propuesta
+  DURACION_MIN_MS: 500,
+  DURACION_MAX_MS: 1000,
+  PROPUESTA_VIGENCIA_MS: 15000,    // una propuesta sin confirmar caduca
+
+  // Tipos de comando del catálogo real (para pulsos y para explicar en pantalla)
+  TIPOS: Object.freeze({
+    desplazamiento: ["AVANZAR", "RETROCEDER", "GIRAR_IZQUIERDA", "GIRAR_DERECHA",
+      "AVANZAR_GIRO_IZQUIERDA", "RETROCEDER_GIRO_IZQ_PALA", "AVANZAR_GIRO_IZQ_PALA"],
+    mecanismo: ["SUBIR_BRAZO", "BAJAR_BRAZO", "CABINA_DERECHA", "CABINA_IZQUIERDA"],
+    parada: ["DETENER"],
+    funcion: ["ENCENDER_APAGAR", "SONIDO", "LUZ"],
+  }),
+  COMANDO_DETENER: "DETENER",
+
+  // Red
+  HTTP_TIMEOUT_MS: 8000,
+  IA_TIMEOUT_MS: 25000,
+  WS_RECONEXION_BASE_MS: 1000,
+  WS_RECONEXION_MAX_MS: 15000,
+  WS_REINTENTOS_MAX: 6,
+  CORRELACION_WS_MS: 5000,
+  INDICADORES_CADA_MS: 30000,
+  CONSOLA_MAX: 80,
+});
+
+/** Tipo de un comando del catálogo: desplazamiento, mecanismo, parada, funcion u otro. */
+export function tipoDeComando(nombre) {
+  for (const [tipo, nombres] of Object.entries(CONFIG.TIPOS)) {
+    if (nombres.includes(nombre)) return tipo;
+  }
+  return "otro";
+}
+
+/** Nombre legible: "CABINA_DERECHA" → "Cabina derecha". */
+export function nombreLegible(nombre) {
+  if (!nombre) return "—";
+  const texto = String(nombre).toLowerCase().replaceAll("_", " ");
+  return texto.charAt(0).toUpperCase() + texto.slice(1);
+}

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pruebas · 5.3</title>
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0b1220; color: #e7edf7; margin: 0; padding: 16px; }
+    h1 { font-size: 1.2rem; }
+    #resumen { font-weight: 700; }
+    #resumen[data-tono="ok"] { color: #34d399; }
+    #resumen[data-tono="error"] { color: #f87171; }
+    li { margin: 4px 0; font-family: ui-monospace, Consolas, monospace; font-size: .9rem; }
+    li[data-tono="error"] { color: #f87171; }
+  </style>
+</head>
+<body>
+  <h1>Pruebas unitarias · validación, árbitro, intérprete local y audio</h1>
+  <p id="resumen" role="status">Ejecutando…</p>
+  <ul id="resultados"></ul>
+  <script type="module" src="pruebas.js"></script>
+</body>
+</html>
