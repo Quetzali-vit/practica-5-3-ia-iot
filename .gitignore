@@ -1,0 +1,21 @@
+# Secretos: las claves de IA solo viven en el servidor
+.env
+*.env
+!.env.example
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Audio de pruebas locales (no se suben grabaciones)
+*.wav
+*.webm
+*.ogg
+*.m4a
+
+# Editor / sistema
+.vscode/
+.DS_Store
+Thumbs.db
