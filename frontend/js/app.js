@@ -251,7 +251,20 @@ class App {
     this.#pintar(this.#control.instantanea());
   }
 
+  /** Grabar con el botón: si la escucha continua está prendida se pausa (el micrófono no se
+   *  comparte bien) y vuelve sola al terminar. */
   async #grabar() {
+    if (!this.#control.puedeGrabar()) return;
+    const pausada = this.#escucha.activa;
+    if (pausada) this.#escucha.detener();
+    try {
+      await this.#grabarConBoton();
+    } finally {
+      if (pausada) this.#mantenerEncendido();
+    }
+  }
+
+  async #grabarConBoton() {
     if (!this.#control.iniciarGrabacion()) return;
     this.#ui.limpiarEtapas();
     let grabacion;
@@ -587,6 +600,9 @@ class App {
         this.#ui.escuchaEstado(`«${texto}» → cancelar`, "aviso");
         this.#cancelar();
         break;
+      case "reemplazar":
+        this.#control.cancelar("Otra orden: la propuesta anterior se descartó sin enviar nada");
+      // falls through
       case "interpretar":
         this.#ui.escuchaEstado(`«${texto}» → orden «${d.orden}» a ${this.#proveedor}`, "ok");
         this.#ui.limpiarEtapas();

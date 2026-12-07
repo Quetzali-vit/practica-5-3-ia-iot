@@ -124,7 +124,7 @@ export class Ui {
     document.querySelector(`input[name="modo"][value="${s.modo}"]`).checked = true;
 
     const listo = s.estado === ESTADOS.LISTO;
-    $("#btn-grabar").disabled = !(listo && c.microfono && c.audioProveedor) || c.escucha;
+    $("#btn-grabar").disabled = !(listo && c.microfono && c.audioProveedor);
     $("#escucha").checked = c.escucha;
     $("#escucha").disabled = !c.escuchaDisponible;
     $("#btn-finalizar").disabled = s.estado !== ESTADOS.GRABANDO;

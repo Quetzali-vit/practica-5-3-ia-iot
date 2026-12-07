@@ -146,8 +146,8 @@ export class EscuchaContinua {
  */
 export class InterpreteDeEscucha {
   static DETENER = FrasesDetener.PATRON;
-  static CONFIRMAR = /^(confirma|confirmo|confirmar|confirmado|si|dale|hazlo|adelante con eso|ok|okey|okay)\b/;
-  static CANCELAR = /^(cancela|cancelar|cancelado|no|olvidalo|mejor no)\b/;
+  static CONFIRMAR = /^(confirma|confirmo|confirmar|confirmado|confirmalo|si|dale|hazlo|hazle|hagale|adelante con eso|ok|okey|okay|va|sale|orale|andale|simon|claro|ejecuta|ejecutalo|esta bien|de acuerdo)\b/;
+  static CANCELAR = /^(cancela|cancelar|cancelado|cancelalo|no|nel|olvidalo|olvida|mejor no|dejalo|deja eso|nada)\b/;
 
   #clave;
 
@@ -168,7 +168,8 @@ export class InterpreteDeEscucha {
     if (estado === "PROPUESTA") {
       if (InterpreteDeEscucha.CONFIRMAR.test(o)) return { accion: "confirmar", orden: o };
       if (InterpreteDeEscucha.CANCELAR.test(o)) return { accion: "cancelar", orden: o };
-      return { accion: "ignorar", motivo: `Hay una propuesta pendiente: di «${this.#clave.palabra} confirma» o «${this.#clave.palabra} cancela»` };
+      // Otra orden: cambió de idea → se descarta la pendiente (sin enviar nada) y se interpreta la nueva
+      return { accion: "reemplazar", orden: o, texto: `${this.#clave.palabra} ${o}`.slice(0, 200) };
     }
     if (InterpreteDeEscucha.CONFIRMAR.test(o)) return { accion: "ignorar", motivo: "No hay ninguna propuesta que confirmar" };
     if (estado === "LISTO") return { accion: "interpretar", orden: o, texto: `${this.#clave.palabra} ${o}`.slice(0, 200) };

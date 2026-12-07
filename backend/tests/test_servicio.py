@@ -558,7 +558,8 @@ class TestFrasesDeLaUsuaria:
 
     def test_instruccion_tiene_los_sinonimos(self):
         texto = ConstructorInstruccion(CLAVE).construir(CATALOGO, REPERTORIO.para(CATALOGO))
-        for pista in ("para adelante", "ven", "no te muevas", "apaga el sonido=SONIDO", "SIN decir qué", "hola"):
+        for pista in ("para adelante", "ven", "no te muevas", "apaga el sonido=SONIDO", "SIN decir qué", "hola",
+                      "INTUYE", "pa trás", "MÁS PROBABLE"):
             assert pista in texto, pista
 
     def test_saludar_solo_mueve_la_cabina(self):

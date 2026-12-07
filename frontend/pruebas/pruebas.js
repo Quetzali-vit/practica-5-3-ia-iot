@@ -191,7 +191,9 @@ await prueba("escucha continua: alto sin IA, confirmar/cancelar por voz y solo e
   igual("confirmar", d.decidir("carrito confirma", "PROPUESTA").accion);
   igual("confirmar", d.decidir("Carrito, sí", "PROPUESTA").accion);
   igual("cancelar", d.decidir("carrito cancela", "PROPUESTA").accion);
-  igual("ignorar", d.decidir("carrito avanza", "PROPUESTA").accion, "con propuesta pendiente no se encola otra");
+  igual("reemplazar", d.decidir("carrito avanza", "PROPUESTA").accion, "otra orden reemplaza a la pendiente (no se encola)");
+  igual("confirmar", d.decidir("carrito va", "PROPUESTA").accion, "«va» confirma");
+  igual("cancelar", d.decidir("carrito nel", "PROPUESTA").accion, "«nel» cancela");
   igual("ignorar", d.decidir("carrito confirma", "LISTO").accion, "confirma sin propuesta no hace nada");
   const r = d.decidir("no manches, qué sueño… carrito, pala arriba", "LISTO");
   igual("interpretar", r.accion);
