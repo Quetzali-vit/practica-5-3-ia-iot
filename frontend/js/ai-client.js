@@ -6,7 +6,7 @@
 
 import { CONFIG } from "./config.js";
 import { ErrorApi, Http } from "./api-client.js";
-import { GuardiaTexto, normalizar } from "./command-controller.js";
+import { GuardiaTexto, PalabraClave, normalizar } from "./command-controller.js";
 
 export class ErrorIA extends Error {
   /**
@@ -97,7 +97,8 @@ export class ClienteServicioVoz {
 /** Intérprete por reglas, sin IA y sin red. Solo para el texto de prueba (claramente identificado). */
 export class InterpreteLocal {
   // Objetos que el catálogo NO maneja: si la frase los nombra, no se adivina otro comando
-  static AJENOS = /\b(cuchara|pala|volumen|musica|puerta|radio)\b/;
+  // ("pala" solo cuenta como el brazo con arriba/abajo/sube/baja: "pala arriba")
+  static AJENOS = /\b(cuchara|volumen|musica|puerta|radio)\b|\b(abre|abrir|cierra|cerrar)\b.*\bpala\b/;
   static OTRO_OBJETO = /\b(luz|luces|foco|sonido|bocina|claxon)\b/;
 
   // Orden: lo más específico primero. `si`: todos deben coincidir; `no`: ninguno.
@@ -105,8 +106,8 @@ export class InterpreteLocal {
     { codigo: "CABINA_DERECHA", si: [/\bcabina\b/, /\bderecha\b/] },
     { codigo: "CABINA_IZQUIERDA", si: [/\bcabina\b/, /\bizquierda\b/] },
     { codigo: "AVANZAR_GIRO_IZQUIERDA", si: [/\b(avanz|adelant)/, /\bizquierda\b/] },
-    { codigo: "SUBIR_BRAZO", si: [/\b(sube|subir|levanta|eleva|alza)/, /\bbrazo\b|^\S+$/] },
-    { codigo: "BAJAR_BRAZO", si: [/\b(baja|bajar|desciende|descender)/, /\bbrazo\b|^\S+$/] },
+    { codigo: "SUBIR_BRAZO", si: [/\b(sube|subir|levanta|eleva|alza|arriba)/, /\b(brazo|pala)\b|^\S+$/] },
+    { codigo: "BAJAR_BRAZO", si: [/\b(baja|bajar|desciende|descender|abajo)/, /\b(brazo|pala)\b|^\S+$/] },
     { codigo: "GIRAR_IZQUIERDA", si: [/\bizquierda\b/] },
     { codigo: "GIRAR_DERECHA", si: [/\bderecha\b/] },
     { codigo: "AVANZAR", si: [/\b(avanz|adelant|sigue|camina|arranca)/] },
@@ -117,6 +118,12 @@ export class InterpreteLocal {
     { codigo: "ENCENDER_APAGAR", si: [/\b(enciende|prende|apaga)/], no: [InterpreteLocal.OTRO_OBJETO] },
   ];
 
+  #clave;
+
+  constructor(clave = new PalabraClave()) {
+    this.#clave = clave;
+  }
+
   /**
    * @param {{texto: string, catalogo: {nombre: string}[]}} solicitud
    */
@@ -125,8 +132,9 @@ export class InterpreteLocal {
     const transcripcion = String(texto ?? "").trim().slice(0, 200);
     const base = { transcripcion, proveedor: "local", modelo: "reglas", duracion_ms: InterpreteLocal.duracion(transcripcion) };
     const responder = (extra) => ({ ...base, ...extra, latencia_ms: Math.round(performance.now() - inicio) });
-    const norma = normalizar(transcripcion);
-    if (!norma) return responder({ valido: false, codigo: null, motivo: "Texto vacío" });
+    if (!normalizar(transcripcion)) return responder({ valido: false, codigo: null, motivo: "Texto vacío" });
+    const { orden: norma, motivo } = this.#clave.separar(transcripcion);
+    if (norma === null) return responder({ valido: false, codigo: null, motivo });
     if (GuardiaTexto.negada(norma)) return responder({ valido: false, codigo: null, motivo: "La frase tiene una negación" });
     if (GuardiaTexto.multiple(norma)) return responder({ valido: false, codigo: null, motivo: "La frase tiene varias órdenes" });
 
@@ -142,7 +150,7 @@ export class InterpreteLocal {
     if (!regla) {
       return responder({ valido: false, codigo: null, motivo: "No coincide con ninguna orden del catálogo (ambigua o ajena)" });
     }
-    return responder({ valido: true, codigo: regla.codigo, motivo: null });
+    return responder({ valido: true, codigo: regla.codigo, motivo: null, orden: norma, duracion_ms: InterpreteLocal.duracion(norma) });
   }
 
   /** "un poco" → 500 ms, "mucho"/"más" → 1000 ms, si no → 700 ms. */

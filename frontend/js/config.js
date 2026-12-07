@@ -12,6 +12,9 @@ export const CONFIG = Object.freeze({
   WS_BASE_URL: "wss://quetzali-iot.duckdns.org",
   VEHICLE_ID_POR_DEFECTO: 1,
   ORIGEN: "WEB-VOZ",
+  // Palabra de activación: solo cuenta lo dicho DESPUÉS de ella ("carrito, pala arriba").
+  // Debe coincidir con PALABRA_CLAVE del servicio auxiliar. Vacía = sin palabra.
+  PALABRA_CLAVE: "carrito",
 
   // Servicio auxiliar de IA (FastAPI aparte). En EC2 va detrás del proxy HTTPS del mismo dominio,
   // en la ruta /voice/. En la computadora corre en 127.0.0.1:8001. Se puede cambiar en «Ajustes».

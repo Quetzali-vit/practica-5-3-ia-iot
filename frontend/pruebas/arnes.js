@@ -2,6 +2,7 @@
 //  - fetch: API (21 APIs) y servicio de voz simulados con el catálogo real del vehículo 1.
 //  - WebSocket: emite estado_actual al abrir y un evento "movimiento" por cada POST aceptado.
 //  - getUserMedia: un oscilador (o silencio) en lugar del micrófono; MediaRecorder es el real.
+//  - SpeechRecognition: reconocedor falso; window.__arnes.decir("…") simula una frase oída.
 // window.__arnes permite cambiar el comportamiento (429, timeout, JSON inválido, caída de WSS...).
 
 const API = "https://quetzali-iot.duckdns.org";
@@ -30,9 +31,9 @@ const esperar = (ms) => new Promise((ok) => setTimeout(ok, ms));
 // ------------------------------------------------------------ IA simulada (reglas mínimas)
 function interpretarFalso(texto) {
   const t = texto.toLowerCase();
-  const tabla = [["brazo", "SUBIR_BRAZO"], ["avanza", "AVANZAR"], ["atrás", "RETROCEDER"], ["cabina", "CABINA_DERECHA"], ["detente", "DETENER"], ["luz", "LUZ"]];
+  const tabla = [["pala arriba", "SUBIR_BRAZO"], ["brazo", "SUBIR_BRAZO"], ["avanza", "AVANZAR"], ["atrás", "RETROCEDER"], ["cabina", "CABINA_DERECHA"], ["detente", "DETENER"], ["luz", "LUZ"]];
   const hallado = tabla.find(([clave]) => t.includes(clave));
-  if (!hallado || t.startsWith("no ")) return { valido: false, transcripcion: texto, codigo: null, duracion_ms: 500, motivo: "La IA no reconoció una orden válida del catálogo" };
+  if (!hallado || /(^|carrito,? )no /.test(t)) return { valido: false, transcripcion: texto, codigo: null, duracion_ms: 500, motivo: "La IA no reconoció una orden válida del catálogo" };
   return { valido: true, transcripcion: texto, codigo: hallado[1], duracion_ms: 600, motivo: null };
 }
 
@@ -65,7 +66,7 @@ window.fetch = async (entrada, opciones = {}) => {
     if (arnes.modoIA === "timeout") {
       await new Promise((_, falla) => opciones.signal?.addEventListener("abort", () => falla(new DOMException("abort", "AbortError"))));
     }
-    const texto = registro.texto ?? "avanza un poco";
+    const texto = registro.texto ?? "carrito, avanza un poco";
     return responder(200, { ...interpretarFalso(texto), proveedor: registro.proveedor, modelo: "simulado", id_vehiculo: 1, latencia_ms: 42 });
   }
 
@@ -137,6 +138,31 @@ navigator.mediaDevices.getUserMedia = async () => {
     pista.stop = function () { detenerOriginal.call(this); oscilador.stop(); contexto.close().catch(() => {}); };
   });
   return stream;
+};
+
+// ------------------------------------------------------------ reconocimiento continuo simulado
+class ReconocedorFalso {
+  lang = "";
+  continuous = false;
+  interimResults = true;
+  constructor() { arnes.reconocedores.push(this); }
+  start() { this.activo = true; setTimeout(() => this.onstart?.(), 10); }
+  abort() { this.activo = false; setTimeout(() => this.onend?.(), 10); }
+  stop() { this.abort(); }
+}
+window.SpeechRecognition = ReconocedorFalso;
+window.webkitSpeechRecognition = ReconocedorFalso;
+arnes.reconocedores = [];
+arnes.decir = (texto) => {
+  const r = arnes.reconocedores.filter((x) => x.activo).at(-1);
+  if (!r) return false;
+  const resultado = Object.assign([{ transcript: texto, confidence: 0.9 }], { isFinal: true });
+  r.onresult?.({ resultIndex: 0, results: [resultado] });
+  return true;
+};
+arnes.cortarEscucha = () => {             // el navegador corta la escucha (silencio largo): debe reanudarse
+  const r = arnes.reconocedores.filter((x) => x.activo).at(-1);
+  if (r) { r.activo = false; r.onend?.(); }
 };
 
 // ------------------------------------------------------------ cargar la app real

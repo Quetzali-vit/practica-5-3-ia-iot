@@ -112,6 +112,11 @@ body {
 #btn-grabar, #btn-finalizar, #btn-cancelar { min-height: 48px; font-weight: 600; }
 .btn-outline-light { color: var(--texto); border-color: var(--borde); }
 
+.escucha { border: 1px dashed var(--borde); border-radius: 8px; padding: 8px 10px; }
+.palabra-clave { color: var(--aviso); font-weight: 700; }
+#escucha-estado[data-tipo="ok"] { color: var(--ok); }
+#escucha-estado[data-tipo="aviso"] { color: var(--aviso); }
+#escucha-estado[data-tipo="error"] { color: var(--error); }
 .aviso-voz { color: var(--texto-suave); border-left: 3px solid var(--aviso); padding-left: 8px; }
 
 .texto-prueba summary { cursor: pointer; }

@@ -1,11 +1,12 @@
 // Pruebas unitarias del frontend (sin micrófono, sin red, sin hardware).
 // Abre pruebas/pruebas.html con un servidor local.
 import { CONFIG, tipoDeComando } from "../js/config.js";
-import { CommandController, ESTADOS, GuardiaTexto, ValidadorPropuesta } from "../js/command-controller.js";
+import { CommandController, ESTADOS, GuardiaTexto, PalabraClave, ValidadorPropuesta } from "../js/command-controller.js";
 import { ClienteServicioVoz, ErrorIA, InterpreteLocal, SelectorInterprete } from "../js/ai-client.js";
 import { ErrorApi } from "../js/api-client.js";
 import { ConvertidorWav, ErrorAudio, Grabacion, RevisorGrabacion } from "../js/audio-manager.js";
 import { WsClient } from "../js/ws-client.js";
+import { EscuchaContinua, InterpreteDeEscucha } from "../js/escucha.js";
 
 const resultados = [];
 async function prueba(nombre, fn) {
@@ -30,7 +31,7 @@ const CATALOGO = [
   [12, "SONIDO"], [13, "LUZ"], [14, "AVANZAR_GIRO_IZQUIERDA"], [15, "RETROCEDER_GIRO_IZQ_PALA"], [16, "AVANZAR_GIRO_IZQ_PALA"],
 ].map(([codigo, nombre]) => ({ codigo, nombre, activo: true }));
 
-const json = (cambios = {}) => ({ valido: true, transcripcion: "levanta el brazo", codigo: "SUBIR_BRAZO", duracion_ms: 700, ...cambios });
+const json = (cambios = {}) => ({ valido: true, transcripcion: "carrito, levanta el brazo", codigo: "SUBIR_BRAZO", duracion_ms: 700, ...cambios });
 
 // ============================================================ JSON sintético (11.2)
 const validador = new ValidadorPropuesta(CATALOGO);
@@ -61,9 +62,9 @@ await prueba("tipos erróneos → rechazo", () => {
 });
 
 await prueba("negación, orden ambigua y orden múltiple → rechazo aunque la IA diga válido", () => {
-  igual(false, validador.validar(json({ transcripcion: "no levantes el brazo" })).ok, "negada");
-  igual(false, validador.validar(json({ transcripcion: "sube el brazo y avanza" })).ok, "múltiple");
-  igual(false, validador.validar(json({ valido: false, codigo: null, transcripcion: "muévete" })).ok, "ambigua");
+  igual(false, validador.validar(json({ transcripcion: "carrito no levantes el brazo" })).ok, "negada");
+  igual(false, validador.validar(json({ transcripcion: "carrito sube el brazo y avanza" })).ok, "múltiple");
+  igual(false, validador.validar(json({ valido: false, codigo: null, transcripcion: "carrito muévete" })).ok, "ambigua");
   igual(false, validador.validar(json({ transcripcion: "" })).ok, "silencio");
 });
 
@@ -81,8 +82,9 @@ const frases = [
   ["da vuelta a la derecha", "GIRAR_DERECHA", 700], ["Levanta el brazo", "SUBIR_BRAZO", 700], ["baja el brazo", "BAJAR_BRAZO", 700],
   ["gira la cabina a la derecha", "CABINA_DERECHA", 700], ["cabina a la izquierda", "CABINA_IZQUIERDA", 700],
   ["Detente", "DETENER", 700], ["alto", "DETENER", 700], ["prende la luz", "LUZ", 700], ["toca la bocina", "SONIDO", 700],
-  ["enciende el carrito", "ENCENDER_APAGAR", 700], ["avanza mucho", "AVANZAR", 1000],
-];
+  ["enciéndete", "ENCENDER_APAGAR", 700], ["avanza mucho", "AVANZAR", 1000],
+  ["pala arriba", "SUBIR_BRAZO", 700], ["pala abajo", "BAJAR_BRAZO", 700], ["sube la pala", "SUBIR_BRAZO", 700],
+].map(([frase, codigo, ms]) => [`Carrito, ${frase}`, codigo, ms]);
 await prueba("intérprete local: frases equivalentes → códigos reales del catálogo", async () => {
   for (const [frase, codigo, ms] of frases) {
     const r = await local.interpretar({ texto: frase, catalogo: CATALOGO });
@@ -93,7 +95,8 @@ await prueba("intérprete local: frases equivalentes → códigos reales del cat
 });
 
 await prueba("intérprete local: casual, negación, múltiple, vacío y fuera de catálogo → sin comando", async () => {
-  for (const frase of ["hola, ¿cómo estás?", "no avances", "sube el brazo y luego avanza", "", "baja la cuchara", "muévete"]) {
+  for (const frase of ["carrito, hola, ¿cómo estás?", "carrito no avances", "carrito sube el brazo y luego avanza", "",
+    "carrito baja la cuchara", "carrito muévete", "carrito abre la pala"]) {
     const r = await local.interpretar({ texto: frase, catalogo: CATALOGO });
     igual(false, r.valido, frase);
     igual(null, r.codigo, frase);
@@ -102,7 +105,86 @@ await prueba("intérprete local: casual, negación, múltiple, vacío y fuera de
 
 await prueba("intérprete local: solo propone comandos que existen en ESE catálogo", async () => {
   const corto = CATALOGO.filter((c) => c.nombre !== "LUZ");
-  igual(false, (await local.interpretar({ texto: "prende la luz", catalogo: corto })).valido);
+  igual(false, (await local.interpretar({ texto: "carrito prende la luz", catalogo: corto })).valido);
+});
+
+await prueba("palabra clave: solo cuenta lo dicho después de «carrito»", async () => {
+  const clave = new PalabraClave("carrito");
+  igual("pala arriba", clave.separar("carrito, pala arriba").orden);
+  igual("sube el brazo", clave.separar("Ya casi acabo la tarea… ¡Carrito! Sube el brazo.").orden);
+  igual("avanza", clave.separar("carito avanza").orden, "variante de Whisper");
+  igual("detente", clave.separar("oye carrito, carrito detente").orden, "repetir la palabra");
+  for (const [frase, pista] of [["sube el brazo", "No dijiste"], ["hola carrito", "ninguna orden"],
+    ["carrito avanza, carrito sube el brazo", "varias veces"], ["el carro de mi tío avanza", "No dijiste"]]) {
+    const r = clave.separar(frase);
+    igual(null, r.orden, frase);
+    verdad(r.motivo.includes(pista), `${frase}: ${r.motivo}`);
+  }
+  // "no" dicho platicando ANTES de la palabra no cuenta; después sí
+  igual(true, validador.validar(json({ codigo: "AVANZAR", transcripcion: "no sé, ya me cansé. Carrito, avanza" })).ok);
+  igual(false, validador.validar(json({ codigo: "AVANZAR", transcripcion: "carrito no avances" })).ok);
+  // Sin la palabra no hay orden aunque la IA diga válido
+  const sin = validador.validar(json({ transcripcion: "levanta el brazo" }));
+  igual(false, sin.ok);
+  verdad(sin.motivo.includes("carrito"), sin.motivo);
+  // El intérprete local también la exige
+  igual(false, (await local.interpretar({ texto: "avanza", catalogo: CATALOGO })).valido);
+  igual("AVANZAR", (await local.interpretar({ texto: "bla bla, carrito avanza", catalogo: CATALOGO })).codigo);
+  // Vacía = sin palabra de activación
+  igual("avanza", new PalabraClave("").separar("Avanza").orden);
+});
+
+await prueba("escucha continua: solo deja pasar frases con «carrito» y se reanuda sola", () => {
+  const oidas = [];
+  const ignoradas = [];
+  const estados = [];
+  const tareas = [];
+  const creados = [];
+  class Falso {
+    constructor() { creados.push(this); }
+    start() { this.onstart?.(); }
+    abort() { this.onend?.(); }
+  }
+  const e = new EscuchaContinua({
+    onFrase: (t) => oidas.push(t), onIgnorada: (t) => ignoradas.push(t), onEstado: (s, d) => estados.push(d ? `${s}:${d}` : s),
+    fabrica: () => new Falso(), programar: (fn) => tareas.push(fn),
+  });
+  verdad(e.iniciar());
+  igual("es-MX", creados[0].lang);
+  igual(true, creados[0].continuous);
+  const decir = (r, texto, isFinal = true) => r.onresult({ resultIndex: 0, results: [Object.assign([{ transcript: texto }], { isFinal })] });
+  decir(creados[0], "oye, ¿ya comiste?");
+  decir(creados[0], "carrito, pala arriba");
+  decir(creados[0], "carrito avan", false);                  // parcial: no cuenta
+  igual(1, oidas.length);
+  igual("carrito, pala arriba", oidas[0]);
+  igual(1, ignoradas.length);
+  creados[0].onend();                                          // el navegador corta tras un silencio
+  igual(1, tareas.length);
+  tareas[0]();
+  igual(2, creados.length, "se reanudó");
+  creados[1].onerror({ error: "not-allowed" });
+  creados[1].onend();
+  igual(false, e.activa, "sin permiso se apaga");
+  verdad(estados.some((s) => s.startsWith("error:Permiso")), estados.join(","));
+  igual(1, tareas.length, "no se reanuda tras error fatal");
+});
+
+await prueba("escucha continua: alto sin IA, confirmar/cancelar por voz y solo envía «carrito + orden»", () => {
+  const d = new InterpreteDeEscucha(new PalabraClave("carrito"));
+  igual("detener", d.decidir("carrito alto", "PROPUESTA").accion);
+  igual("detener", d.decidir("¡Carrito, detente!", "DESARMADO").accion, "DETENER siempre");
+  igual("confirmar", d.decidir("carrito confirma", "PROPUESTA").accion);
+  igual("confirmar", d.decidir("Carrito, sí", "PROPUESTA").accion);
+  igual("cancelar", d.decidir("carrito cancela", "PROPUESTA").accion);
+  igual("ignorar", d.decidir("carrito avanza", "PROPUESTA").accion, "con propuesta pendiente no se encola otra");
+  igual("ignorar", d.decidir("carrito confirma", "LISTO").accion, "confirma sin propuesta no hace nada");
+  const r = d.decidir("no manches, qué sueño… carrito, pala arriba", "LISTO");
+  igual("interpretar", r.accion);
+  igual("carrito pala arriba", r.texto, "lo platicado antes NO se envía a la IA");
+  igual("ignorar", d.decidir("carrito sube", "DESARMADO").accion);
+  igual("ignorar", d.decidir("carrito sube", "INTERPRETANDO").accion);
+  igual("ignorar", d.decidir("sube el brazo", "LISTO").accion);
 });
 
 await prueba("selector: 'local' usa reglas; gemini/groq usan el servicio remoto", () => {
@@ -256,7 +338,7 @@ await prueba("DETENER durante el pulso cancela el pulso (no hay DETENER doble ni
   const { c, enviados, correr } = arbitro();
   c.cambiarModo("real");
   c.habilitar({ sesion: true, wss: true });
-  hastaPropuesta(c, json({ codigo: "AVANZAR", transcripcion: "avanza" }));
+  hastaPropuesta(c, json({ codigo: "AVANZAR", transcripcion: "carrito avanza" }));
   await c.confirmar(c.propuesta.id);
   await c.detener("botón", { conSesion: true });
   await correr();
@@ -280,7 +362,7 @@ await prueba("respuesta HTTP tardía después de DETENER: se ignora y se reafirm
   c.catalogo = CATALOGO;
   c.cambiarModo("real");
   c.habilitar({ sesion: true, wss: true });
-  hastaPropuesta(c, json({ codigo: "AVANZAR", transcripcion: "avanza" }));
+  hastaPropuesta(c, json({ codigo: "AVANZAR", transcripcion: "carrito avanza" }));
   const envio = c.confirmar(c.propuesta.id);
   await c.detener("botón", { conSesion: true });
   liberar();
@@ -336,7 +418,7 @@ await prueba("comandos de función (LUZ) no generan pulso ni DETENER automático
   const { c, enviados, correr } = arbitro();
   c.cambiarModo("real");
   c.habilitar({ sesion: true, wss: true });
-  hastaPropuesta(c, json({ codigo: "LUZ", transcripcion: "prende la luz" }));
+  hastaPropuesta(c, json({ codigo: "LUZ", transcripcion: "carrito prende la luz" }));
   await c.confirmar(c.propuesta.id);
   await correr();
   igual("LUZ", enviados.join());

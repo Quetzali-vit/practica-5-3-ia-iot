@@ -6,13 +6,20 @@ import { ESTADOS } from "./command-controller.js";
 const $ = (selector) => document.querySelector(selector);
 
 export class Ui {
+  // Lo que va DESPUÉS de la palabra clave (se muestra como «carrito, …»)
   static EJEMPLOS = {
-    AVANZAR: "«avanza un poco»", RETROCEDER: "«muévete hacia atrás»", GIRAR_IZQUIERDA: "«gira a la izquierda»",
-    GIRAR_DERECHA: "«da vuelta a la derecha»", SUBIR_BRAZO: "«levanta el brazo»", BAJAR_BRAZO: "«baja el brazo»",
-    CABINA_DERECHA: "«gira la cabina a la derecha»", CABINA_IZQUIERDA: "«cabina a la izquierda»",
-    DETENER: "«detente» / «alto»", ENCENDER_APAGAR: "«enciende el carrito»", SONIDO: "«toca la bocina»",
-    LUZ: "«prende la luz»", AVANZAR_GIRO_IZQUIERDA: "«avanza girando a la izquierda»",
+    AVANZAR: "avanza un poco", RETROCEDER: "muévete hacia atrás", GIRAR_IZQUIERDA: "gira a la izquierda",
+    GIRAR_DERECHA: "da vuelta a la derecha", SUBIR_BRAZO: "pala arriba", BAJAR_BRAZO: "pala abajo",
+    CABINA_DERECHA: "gira la cabina a la derecha", CABINA_IZQUIERDA: "cabina a la izquierda",
+    DETENER: "alto", ENCENDER_APAGAR: "enciéndete", SONIDO: "toca la bocina",
+    LUZ: "prende la luz", AVANZAR_GIRO_IZQUIERDA: "avanza girando a la izquierda",
   };
+
+  static ejemplo(nombre) {
+    const frase = Ui.EJEMPLOS[nombre];
+    if (!frase) return "—";
+    return CONFIG.PALABRA_CLAVE ? `«${CONFIG.PALABRA_CLAVE}, ${frase}»` : `«${frase}»`;
+  }
 
   #lienzo = $("#onda");
   #ctx = this.#lienzo.getContext("2d");
@@ -28,6 +35,7 @@ export class Ui {
     $("#proveedor").addEventListener("change", (e) => h.proveedor(e.target.value));
     document.querySelectorAll('input[name="modo"]').forEach((r) => r.addEventListener("change", (e) => h.modo(e.target.value)));
     $("#habilitar").addEventListener("change", (e) => h.habilitar(e.target.checked));
+    $("#escucha").addEventListener("change", (e) => h.escucha(e.target.checked));
     $("#btn-grabar").addEventListener("click", () => h.grabar());
     $("#btn-finalizar").addEventListener("click", () => h.finalizar());
     $("#btn-cancelar").addEventListener("click", () => h.cancelar());
@@ -103,7 +111,8 @@ export class Ui {
   // ------------------------------------------------------------------ estado y botones
   /**
    * @param {object} s instantánea del CommandController
-   * @param {{grabando: boolean, catalogo: boolean, audioProveedor: boolean, microfono: boolean, sesion: boolean}} c
+   * @param {{grabando: boolean, catalogo: boolean, audioProveedor: boolean, microfono: boolean, sesion: boolean,
+   *          escucha: boolean, escuchaDisponible: boolean}} c
    */
   estado(s, c) {
     const chip = $("#estado");
@@ -115,7 +124,9 @@ export class Ui {
     document.querySelector(`input[name="modo"][value="${s.modo}"]`).checked = true;
 
     const listo = s.estado === ESTADOS.LISTO;
-    $("#btn-grabar").disabled = !(listo && c.microfono && c.audioProveedor);
+    $("#btn-grabar").disabled = !(listo && c.microfono && c.audioProveedor) || c.escucha;
+    $("#escucha").checked = c.escucha;
+    $("#escucha").disabled = !c.escuchaDisponible;
     $("#btn-finalizar").disabled = s.estado !== ESTADOS.GRABANDO;
     $("#btn-cancelar").disabled = ![ESTADOS.GRABANDO, ESTADOS.INTERPRETANDO, ESTADOS.PROPUESTA].includes(s.estado);
     $("#btn-texto").disabled = !listo;
@@ -126,7 +137,15 @@ export class Ui {
     $("#btn-confirmar").textContent = conPropuesta
       ? `Confirmar ${nombreLegible(s.propuesta.comando.nombre)} (${s.propuesta.comando.codigo})${s.modo === "local" ? " · simulado" : ""}`
       : "Confirmar";
-    $("#grabacion-estado").textContent = s.estado === ESTADOS.GRABANDO ? "● Grabando (máx. 8 s)" : "Micrófono apagado";
+    $("#grabacion-estado").textContent = s.estado === ESTADOS.GRABANDO ? "● Grabando (máx. 8 s)"
+      : c.escucha ? `Escucha continua: di «${CONFIG.PALABRA_CLAVE || "…"}, …»` : "Micrófono apagado";
+  }
+
+  /** Línea de estado de la escucha continua (lo último que se oyó y qué se hizo). */
+  escuchaEstado(texto, tipo = "info") {
+    const linea = $("#escucha-estado");
+    linea.textContent = texto;
+    linea.dataset.tipo = tipo;
   }
 
   enfocarConfirmar() {
@@ -188,7 +207,7 @@ export class Ui {
     }
     cuerpo.replaceChildren(...[...lista].sort((a, b) => a.codigo - b.codigo).map((c) => {
       const fila = document.createElement("tr");
-      for (const texto of [String(c.codigo), c.nombre, tipoDeComando(c.nombre), Ui.EJEMPLOS[c.nombre] ?? "—"]) {
+      for (const texto of [String(c.codigo), c.nombre, tipoDeComando(c.nombre), Ui.ejemplo(c.nombre)]) {
         const celda = document.createElement("td");
         celda.textContent = texto;
         fila.append(celda);

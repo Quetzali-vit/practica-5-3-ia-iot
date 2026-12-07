@@ -52,19 +52,20 @@ frontend/
     command-controller.js   GuardiaTexto, ValidadorPropuesta, CommandController (estados), adaptadores de envío
     api-client.js           Http (fetch + timeout), ApiClient (21 APIs), TokenStore, ErrorApi
     ws-client.js            WsClient (open/message/error/close, reconexión limitada, filtro por vehículo)
+    escucha.js              EscuchaContinua (manos libres, Web Speech API) e InterpreteDeEscucha
     ui.js                   Ui: solo pinta (textContent) y reenvía clics
     app.js                  App: composición (única clase que conoce a todas)
   pruebas/
-    pruebas.html/.js        30 pruebas unitarias (validación, árbitro, intérprete local, WAV, WSS)
+    pruebas.html/.js        33 pruebas unitarias (validación, palabra clave, escucha, árbitro, intérprete local, WAV, WSS)
     arnes.html/.js          App real con API, WSS, IA y micrófono SIMULADOS (pruebas funcionales sin red)
     servidor_sin_cache.py   Servidor local (alternativa a Live Server)
 backend/
   main.py                   FastAPI: Configuracion, CORS, límites, POST /voice/interpret
   providers.py              ProveedorIA (abstracta), ProveedorGemini, ProveedorGroq, ConstructorInstruccion
-  schemas.py                PropuestaIA (Pydantic estricto), RespuestaInterpretacion, ValidadorPropuesta, GuardiaTexto
+  schemas.py                PropuestaIA (Pydantic estricto), RespuestaInterpretacion, PalabraClave, ValidadorPropuesta, GuardiaTexto
   servicios.py              ValidadorAudio, ClienteApiIoT, LimitadorPeticiones, InterpreteVoz
   requirements.txt · .env.example
-  tests/test_servicio.py    38 pruebas (pytest) con proveedor y API simulados
+  tests/test_servicio.py    56 pruebas (pytest) con proveedor y API simulados
   deploy/                   Caddyfile.ejemplo, voz-iot.service (Linux), iniciar_windows.ps1
 ```
 
@@ -75,7 +76,9 @@ backend/
 | `AudioManager` | Micrófono → `Grabacion` (no conoce IA ni DOM). Libera pistas y contexto de audio. |
 | `ConvertidorWav` / `RevisorGrabacion` | WAV PCM 16 bits mono; rechaza silencio, audio corto y > 2 MB antes de gastar cuota. |
 | `ClienteServicioVoz` / `InterpreteLocal` | Estrategias con el mismo contrato; `SelectorInterprete` elige (OCP). |
-| `ValidadorPropuesta` + `GuardiaTexto` | Tipo, catálogo, rango, negación y órdenes múltiples, **sin confiar en la IA**. |
+| `PalabraClave` | Palabra de activación «carrito»: separa la orden de la plática (frontend y backend, misma regla). |
+| `ValidadorPropuesta` + `GuardiaTexto` | Palabra clave, tipo, catálogo, rango, negación y órdenes múltiples, **sin confiar en la IA**. |
+| `EscuchaContinua` / `InterpreteDeEscucha` | Manos libres: escucha y filtra por la palabra clave / decide alto, confirmar, cancelar o interpretar. |
 | `CommandController` | Estados, confirmación, una orden por confirmación, pulso, DETENER, desarme. Recibe un adaptador `enviar()` (DIP). |
 | `AdaptadorComandosRest` / `AdaptadorSimulado` | Envío real (21 APIs) o modo local. CONTROL puede dar el suyo. |
 | `ApiClient`, `Http`, `WsClient` | Contratos REST y WSS reales. |
@@ -96,7 +99,38 @@ backend/
 
 Swagger de las 21 APIs: https://quetzali-iot.duckdns.org/docs
 
+## Palabra clave «carrito» (activación)
+
+Se puede **platicar normal**: el vehículo solo atiende lo que se dice **después de «carrito»**.
+
+| Se dice | Qué pasa |
+|---|---|
+| «Oye, ¿ya comiste?» | Se ignora (no tiene «carrito»): no se envía a la IA ni a la API |
+| «Ya casi acabo… **carrito, pala arriba**» | Orden «pala arriba» → propuesta SUBIR_BRAZO (5) |
+| «No sé, ya me cansé. **Carrito, avanza**» | Válida: el «no» se dijo platicando, **antes** de la palabra |
+| «Carrito, **no** avances» | Rechazada: la negación está en la orden |
+| «Carrito avanza, carrito sube el brazo» | Rechazada: dos órdenes |
+| «Sube el brazo» (sin «carrito») | Rechazada aunque la IA diga válido |
+
+- La regla se aplica **en el servidor y en el navegador** (`PalabraClave`), sin confiar en la IA; la instrucción a
+  Gemini/Groq también la explica. Acepta variantes con las que el reconocimiento la escribe («carito», «karrito»).
+- Se cambia con `PALABRA_CLAVE` en `backend/.env` y `CONFIG.PALABRA_CLAVE` en `frontend/js/config.js`
+  (vacía = sin palabra). `POST /voice/interpret` devuelve además `orden`: lo dicho después de la palabra.
+
+### Escucha continua (manos libres)
+Interruptor **Escucha continua** (Chrome, Edge, Safari; Firefox no tiene reconocimiento continuo):
+1. El navegador transcribe todo el tiempo (Web Speech API, `es-MX`). Lo que **no** trae «carrito» se descarta ahí mismo.
+2. «carrito + orden» → a la IA se envía **solo** «carrito + orden», nunca lo platicado antes → propuesta.
+3. «**carrito confirma**» (o «sí», «dale») confirma; «**carrito cancela**» (o «no») cancela. Con una propuesta
+   pendiente no se acepta otra orden.
+4. «**carrito alto**» / «detente» / «para» / «frena» → **DETENER directo, sin IA**, en cualquier estado.
+5. Si el navegador corta la escucha por silencio, se reanuda sola; se apaga al ocultar la página, al cerrar sesión o si
+   se niega el micrófono. Después de DETENER queda desarmado: se vuelve a habilitar con el interruptor (a mano).
+6. Privacidad: en Chrome el reconocimiento continuo lo hace el servicio de voz de Google (aviso en pantalla).
+
 ## Catálogo real y frases (vehículo 1, leído el 06/12/2026)
+
+Todas se dicen con la palabra clave: «**carrito,** …».
 
 | Código | Comando | Tipo | Frases de ejemplo |
 |---|---|---|---|
@@ -104,20 +138,21 @@ Swagger de las 21 APIs: https://quetzali-iot.duckdns.org/docs
 | 2 | RETROCEDER | desplazamiento | «muévete hacia atrás», «reversa» |
 | 3 | GIRAR_IZQUIERDA | desplazamiento | «gira a la izquierda» |
 | 4 | GIRAR_DERECHA | desplazamiento | «da vuelta a la derecha» |
-| 5 | SUBIR_BRAZO | mecanismo | «levanta el brazo», «sube el brazo» |
-| 6 | BAJAR_BRAZO | mecanismo | «baja el brazo» |
+| 5 | SUBIR_BRAZO | mecanismo | «pala arriba», «levanta el brazo», «sube la pala» |
+| 6 | BAJAR_BRAZO | mecanismo | «pala abajo», «baja el brazo» |
 | 7 | CABINA_DERECHA | mecanismo | «gira la cabina a la derecha» |
 | 8 | CABINA_IZQUIERDA | mecanismo | «cabina a la izquierda» |
-| 9 | DETENER | parada | «detente», «alto» (y el botón rojo, sin IA) |
-| 10 | ENCENDER_APAGAR | función | «enciende el carrito» |
+| 9 | DETENER | parada | «alto», «detente» (en escucha continua, sin IA; y el botón rojo) |
+| 10 | ENCENDER_APAGAR | función | «enciéndete» |
 | 12 | SONIDO | función | «toca la bocina» |
 | 13 | LUZ | función | «prende la luz» |
 | 14 | AVANZAR_GIRO_IZQUIERDA | desplazamiento | «avanza girando a la izquierda» |
 | 15, 16 | RETROCEDER_GIRO_IZQ_PALA, AVANZAR_GIRO_IZQ_PALA | desplazamiento | combinados (sin frase recomendada) |
 
 Los códigos **no** están escritos en el código: se leen del catálogo en vivo. La IA propone el
-**nombre**; si no existe en el catálogo de esa unidad, se rechaza. «Baja la cuchara» se rechaza:
-el catálogo no tiene cuchara (bloqueo documentado; no se inventan códigos).
+**nombre**; si no existe en el catálogo de esa unidad, se rechaza. «Baja la cuchara» y «abre la pala» se
+rechazan: el catálogo no tiene cuchara ni apertura de pala (bloqueo documentado; no se inventan códigos).
+«Pala arriba/abajo» se toma como el brazo, que es lo que mueve la pala.
 
 ## Estados y seguridad
 
@@ -133,6 +168,7 @@ el catálogo no tiene cuchara (bloqueo documentado; no se inventan códigos).
 - Se **desarma** con: error de IA, **429** (cuota), timeout, **JSON inválido**, fallo REST, **pérdida de WSS**,
   página oculta o cambio de modo/vehículo. No se reenvía nada al reconectar; la recuperación es manual.
   Tras un fallo REST se intenta DETENER **solo si la API respondió**.
+- Sin la palabra clave **no hay orden**; lo platicado antes de «carrito» no cuenta ni se envía (en escucha continua).
 - Silencio, audio incompleto (< 0.4 s), > 8 s o > 2 MB no se mandan a la IA (navegador **y** servidor).
 - Claves de IA **solo** en `backend/.env` del servidor (`.gitignore`). En el navegador no hay claves.
 - El servicio auxiliar exige el **mismo token** de las 21 APIs (lo verifica con `GET /auth/yo`) y que la
@@ -150,6 +186,8 @@ el catálogo no tiene cuchara (bloqueo documentado; no se inventan códigos).
 
 ### Gemini (audio directo)
 1. Entra a https://aistudio.google.com/apikey, inicia sesión y **crea una clave en un proyecto sin facturación**.
+   Si Gemini responde **403 «The Gemini API free tier is not available for this project»**, ese proyecto no tiene
+   nivel gratuito: la app lo muestra como «Gemini rechazó la clave…». **No actives facturación**: usa Groq.
 2. Revisa en https://ai.google.dev/gemini-api/docs/pricing y https://ai.google.dev/gemini-api/docs/audio un
    modelo con **audio + JSON** en el nivel gratuito (por defecto `gemini-2.5-flash`; cámbialo en `.env` si tu
    cuenta muestra otro).
@@ -175,7 +213,7 @@ py -3 -m venv .venv
 .venv\Scripts\activate          # Linux: source .venv/bin/activate
 python -m pip install -r requirements.txt
 copy .env.example .env          # escribe tus claves en .env (nunca en GitHub)
-python -m pytest -q             # 38 pruebas sin red
+python -m pytest -q             # 56 pruebas sin red
 uvicorn main:app --host 127.0.0.1 --port 8001
 ```
 Abre http://127.0.0.1:8001/docs → `POST /voice/interpret` → **Try it out**. Pon `Authorization: Bearer <token>`
@@ -183,7 +221,7 @@ Abre http://127.0.0.1:8001/docs → `POST /voice/interpret` → **Try it out**. 
 Prueba cada proveedor **en el servidor**, nunca con claves en GitHub Pages.
 
 Respuestas: **200** propuesta (válida o rechazada con `motivo`) · 401 sesión · 403 vehículo ajeno · 413 audio grande/largo ·
-415 formato · 422 silencio o solicitud inválida · **429** cuota o límite · 502 JSON inválido de la IA · 503 proveedor sin clave · 504 timeout.
+415 formato · 422 silencio o solicitud inválida · **429** cuota o límite · 502 JSON inválido de la IA · 503 proveedor sin clave o clave rechazada · 504 timeout.
 
 ## Despliegue
 
@@ -210,12 +248,14 @@ por CORS el origen de GitHub Pages, así que con la API real se prueba desde la 
 ## Pruebas
 
 ### Automáticas (hechas)
-- `backend`: **38/38** con pytest — JSON sintético (tipos erróneos, campos extra, no-JSON, bloque de código), código
+- `backend`: **56/56** con pytest — palabra clave (orden después de «carrito», variantes, plática con «no» antes,
+  negación después, sin palabra, repetida, «pala arriba»), errores 401/403/429 del SDK de Gemini, — JSON sintético (tipos erróneos, campos extra, no-JSON, bloque de código), código
   desconocido/inventado/SQL/ruta, duración negativa y excesiva, negación, orden múltiple, ambigua, comando inactivo,
   audio (WAV válido, silencio, > 8 s, > 2 MB, MIME no permitido, WAV dañado, webm sin duración), límite por persona,
   alucinaciones de Whisper, instrucción solo con el catálogo real y el endpoint completo (401, 403, 422, 429 cuota,
   504 timeout, 502 JSON inválido, propuesta peligrosa rechazada, límite por minuto, CORS solo Pages, 413).
-- `frontend/pruebas/pruebas.html`: **30/30** — validador, intérprete local (14 frases → 13 códigos reales; casual,
+- `frontend/pruebas/pruebas.html`: **33/33** — palabra clave, escucha continua (filtra, ignora parciales, se reanuda,
+  se apaga sin permiso; alto/confirmar/cancelar por voz; solo «carrito + orden» va a la IA), validador, intérprete local (17 frases con «carrito» → 13 códigos reales, incluidas «pala arriba/abajo»; casual,
   negación, múltiple, vacío y fuera de catálogo sin comando), árbitro (desarmado inicial, modo real exige sesión y WSS,
   una orden por confirmación, pulso + DETENER, caducidad, IA tardía, desarme por 429/timeout/JSON, DETENER con propuesta
   y durante el pulso, HTTP tardío tras DETENER, fallo REST con y sin respuesta, pérdida de WSS, página oculta), WAV y WSS.
@@ -224,6 +264,11 @@ por CORS el origen de GitHub Pages, así que con la API real se prueba desde la 
   negación y charla rechazadas sin POST; 429, JSON inválido y servicio caído → ERROR y desarme; fallo REST → intento
   de DETENER; Esc con propuesta → DETENER y desarme; caída de WSS → desarme y sin reenvío al reconectar; silencio → no
   se envía a la IA. Vista de teléfono (375 px) sin desborde y con DETENER fijo.
+- Arnés, **escucha continua** (reconocedor simulado, app real): plática sin «carrito» ignorada (0 llamadas a la IA);
+  «ya casi acabo la tarea… carrito, pala arriba» → a la IA llegó solo «carrito pala arriba» → propuesta Subir brazo (5)
+  → «carrito confirma» → POST 5 y DETENER 9 del pulso; «carrito cancela» → 0 POST; otra orden con propuesta pendiente
+  ignorada; «¡carrito, alto!» → solo POST 9, 0 llamadas a la IA y desarme; desarmado ignora órdenes; «carrito» dos veces
+  y «avanza y luego sube el brazo» rechazadas; corte del navegador → escucha reanudada.
 - Servicio auxiliar corriendo en `127.0.0.1:8001`: `/docs` 200, GET 405, sin token 401, token falso 401 (validado
   contra la API real), preflight CORS de Pages 200 y de otro origen 400.
 
@@ -263,5 +308,7 @@ Quetzali Vite Cruz · Ingeniería en Sistemas Computacionales · TecNM campus Pa
 ## Resultados con servicios reales
 - 06/12/2026: API (`GET /`) en línea y RDS (`GET /salud`) «Conexión con Amazon RDS correcta»; catálogo real del
   vehículo 1 leído (16 comandos, DETENER = 9); WSS del vehículo 1 abre y envía `estado_actual`.
-- Pendiente de clave de IA del usuario: interpretación real con Gemini/Groq, micrófono real, envío REST real con
+- 06/12/2026: **Gemini real** con la clave del usuario → **403 PERMISSION_DENIED** «free tier is not available for this
+  project». No se activó facturación; se usará Groq (gratuito).
+- Pendiente: interpretación real con Groq, micrófono real, envío REST real con
   confirmación y evento WSS externo en Postman, despliegue en EC2 y prueba en teléfono.

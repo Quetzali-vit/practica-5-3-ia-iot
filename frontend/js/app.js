@@ -7,7 +7,8 @@ import { ApiClient, ErrorApi, TokenStore } from "./api-client.js";
 import { WsClient } from "./ws-client.js";
 import { AudioManager, ConvertidorWav, ErrorAudio, RevisorGrabacion } from "./audio-manager.js";
 import { ClienteServicioVoz, ErrorIA, InterpreteLocal, SelectorInterprete } from "./ai-client.js";
-import { AdaptadorComandosRest, CommandController, ESTADOS } from "./command-controller.js";
+import { AdaptadorComandosRest, CommandController, ESTADOS, PalabraClave } from "./command-controller.js";
+import { EscuchaContinua, InterpreteDeEscucha } from "./escucha.js";
 import { Ui } from "./ui.js";
 
 class Preferencias {
@@ -46,6 +47,8 @@ class App {
   #pendienteWss = null;      // { codigo, id_comando, t0, temporizador }
   #wssEnLinea = false;
   #relojVigencia = null;
+  #escucha;
+  #decisor = new InterpreteDeEscucha();
 
   constructor() {
     const prefs = Preferencias.leer();
@@ -56,6 +59,11 @@ class App {
     this.#audio = new AudioManager({ onNivel: (onda) => this.#ui.onda(onda), onTiempo: (ms) => this.#ui.tiempo(ms) });
     this.#voz = new ClienteServicioVoz({ obtenerBase: () => this.#vozUrl, obtenerToken: () => this.#api.token });
     this.#selector = new SelectorInterprete({ remoto: this.#voz, local: new InterpreteLocal() });
+    this.#escucha = new EscuchaContinua({
+      onFrase: (texto) => this.#alOirFrase(texto),
+      onIgnorada: (texto) => this.#ui.escuchaEstado(`Oído sin «${CONFIG.PALABRA_CLAVE}» (ignorado): «${texto}»`),
+      onEstado: (estado, detalle) => this.#alEstadoEscucha(estado, detalle),
+    });
     this.#control = new CommandController({
       real: new AdaptadorComandosRest(this.#api, () => this.#idVehiculo),
       onCambio: (s) => this.#pintar(s),
@@ -71,6 +79,7 @@ class App {
       proveedor: (p) => this.#cambiarProveedor(p),
       modo: (m) => this.#control.cambiarModo(m),
       habilitar: (on) => this.#habilitar(on),
+      escucha: (on) => this.#alternarEscucha(on),
       grabar: () => this.#grabar(),
       finalizar: () => this.#audio.finalizar(),
       cancelar: () => this.#cancelar(),
@@ -85,6 +94,9 @@ class App {
     this.#ui.onda(new Float32Array(0));
     this.#pintar(this.#control.instantanea());
 
+    if (!EscuchaContinua.disponible()) {
+      this.#ui.escuchaEstado("Este navegador no tiene reconocimiento continuo (usa Chrome o Edge)", "aviso");
+    }
     if (!AudioManager.disponible()) {
       const motivo = globalThis.isSecureContext ? "Este navegador no puede grabar" : "Sin HTTPS no hay micrófono";
       this.#ui.abrirTextoPrueba(`${motivo}: usa el texto de prueba`);
@@ -172,6 +184,7 @@ class App {
   }
 
   async #salir() {
+    if (this.#escucha.activa) this.#escucha.detener();
     await this.#detener("cierre de sesión");
     this.#ws.cerrar();
     try {
@@ -255,14 +268,15 @@ class App {
     this.#ui.limpiarEtapas();
     this.#control.iniciarInterpretacion();
     this.#ui.registro("info", `[TEXTO DE PRUEBA, no es voz] «${texto}» → ${this.#proveedor}`);
-    await this.#interpretar({ texto });
+    await this.#interpretar({ texto, origen: "prueba" });
   }
 
-  async #interpretar({ grabacion, texto }) {
+  async #interpretar({ grabacion, texto, origen = grabacion ? "audio" : "prueba" }) {
+    const etiqueta = { prueba: " (texto de prueba)", escucha: " (escucha continua)", audio: "" }[origen];
     this.#abortIA?.abort();
     const abortar = new AbortController();
     this.#abortIA = abortar;
-    this.#ui.etapa("transcripcion", "espera", grabacion ? "Transcribiendo…" : `«${texto}» (texto de prueba)`);
+    this.#ui.etapa("transcripcion", "espera", grabacion ? "Transcribiendo…" : `«${texto}»${etiqueta}`);
     this.#ui.etapa("propuesta", "espera", "Esperando a la IA…");
     const inicio = performance.now();
     let datos;
@@ -280,8 +294,7 @@ class App {
     if (abortar.signal.aborted) return;
     const total = Math.round(performance.now() - inicio);
 
-    this.#ui.etapa("transcripcion", datos?.transcripcion ? "ok" : "rechazo",
-      datos?.transcripcion ? `«${datos.transcripcion}»${texto ? " (texto de prueba)" : ""}` : "Sin voz reconocida");
+    this.#mostrarTranscripcion(datos?.transcripcion, etiqueta);
     this.#ui.json(datos);
     if (this.#proveedor !== "local") this.#ui.indicador("ia", "ok", "En línea");
 
@@ -297,6 +310,17 @@ class App {
     } else if (r.motivo !== "tardía") {
       this.#ui.etapa("propuesta", "rechazo", `Rechazada, sin movimiento: ${r.motivo} · ${latencias}`);
     }
+  }
+
+  /** Lo que se oyó y, aparte, la orden (lo dicho después de la palabra clave). */
+  #mostrarTranscripcion(transcripcion, sufijo) {
+    if (!transcripcion) {
+      this.#ui.etapa("transcripcion", "rechazo", "Sin voz reconocida");
+      return;
+    }
+    const { orden, motivo } = new PalabraClave().separar(transcripcion);
+    if (orden === null) this.#ui.etapa("transcripcion", "rechazo", `«${transcripcion}»${sufijo} · ${motivo}`);
+    else this.#ui.etapa("transcripcion", "ok", `«${transcripcion}»${sufijo} → orden: «${orden}»`);
   }
 
   #alFallarIA(error) {
@@ -453,7 +477,64 @@ class App {
   }
 
   // ================================================================== varios
+  // ================================================================== escucha continua
+  #alternarEscucha(encender) {
+    if (encender && !this.#escucha.activa) {
+      if (!EscuchaContinua.disponible()) {
+        this.#ui.registro("aviso", "Este navegador no tiene reconocimiento de voz continuo (usa Chrome o Edge)");
+      } else if (this.#escucha.iniciar()) {
+        this.#ui.registro("info", `Escucha continua encendida: solo se atiende lo dicho después de «${CONFIG.PALABRA_CLAVE}»`);
+      }
+    } else if (!encender && this.#escucha.activa) {
+      this.#escucha.detener();
+      this.#ui.registro("info", "Escucha continua apagada");
+    }
+    this.#pintar(this.#control.instantanea());
+  }
+
+  #alEstadoEscucha(estado, detalle) {
+    if (estado === "escuchando") this.#ui.escuchaEstado(`Escuchando… di «${CONFIG.PALABRA_CLAVE}, …»`, "ok");
+    else if (estado === "apagada") this.#ui.escuchaEstado("Escucha apagada");
+    else {
+      this.#ui.escuchaEstado(detalle || "Error de reconocimiento", "error");
+      this.#ui.registro("error", `Escucha continua detenida: ${detalle}`);
+    }
+    this.#pintar(this.#control.instantanea());
+  }
+
+  /** Frase con la palabra clave: DETENER sin IA, confirmar/cancelar por voz o interpretar la orden. */
+  async #alOirFrase(texto) {
+    const d = this.#decisor.decidir(texto, this.#control.estado);
+    this.#ui.registro("info", `[ESCUCHA] «${texto}» → ${d.accion}${d.orden ? ` («${d.orden}»)` : ""}`);
+    switch (d.accion) {
+      case "detener":
+        this.#ui.escuchaEstado(`«${texto}» → DETENER directo (sin IA)`, "aviso");
+        await this.#detener("voz «alto»");
+        break;
+      case "confirmar":
+        this.#ui.escuchaEstado(`«${texto}» → confirmar`, "ok");
+        await this.#confirmar();
+        break;
+      case "cancelar":
+        this.#ui.escuchaEstado(`«${texto}» → cancelar`, "aviso");
+        this.#cancelar();
+        break;
+      case "interpretar":
+        this.#ui.escuchaEstado(`«${texto}» → orden «${d.orden}» a ${this.#proveedor}`, "ok");
+        this.#ui.limpiarEtapas();
+        if (!this.#control.iniciarInterpretacion()) return;
+        await this.#interpretar({ texto: d.texto, origen: "escucha" });
+        break;
+      default:
+        this.#ui.escuchaEstado(`«${texto}» · ${d.motivo}`, "aviso");
+    }
+  }
+
   #alOcultar() {
+    if (this.#escucha.activa) {
+      this.#escucha.detener();
+      this.#ui.registro("aviso", "Pantalla oculta: escucha continua apagada");
+    }
     this.#abortIA?.abort();
     this.#abortIA = null;
     if (this.#audio.grabando) this.#audio.cancelar();
@@ -487,6 +568,8 @@ class App {
       microfono: AudioManager.disponible(),
       audioProveedor: Boolean(proveedor?.audio),
       sesion: this.#api.conSesion,
+      escucha: this.#escucha.activa,
+      escuchaDisponible: EscuchaContinua.disponible(),
     });
     if (s.estado !== ESTADOS.PROPUESTA) this.#detenerRelojVigencia();
   }

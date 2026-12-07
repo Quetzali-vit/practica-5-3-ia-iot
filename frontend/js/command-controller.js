@@ -34,7 +34,7 @@ export class GuardiaTexto {
   static CONECTORES = [" y luego ", " y despues ", " despues ", " luego ", " entonces ", " mientras ", " y tambien "];
   static FAMILIAS = [
     /\b(avanz|adelant|sigue|camina|arranca)/, /\b(retroced|atras|reversa|regresa|recula)/,
-    /\b(izquierda|derecha)/, /\b(sube|subir|levanta|eleva|alza)/, /\b(baja|bajar|desciende|descender)/,
+    /\b(izquierda|derecha)/, /\b(sube|subir|levanta|eleva|alza|arriba)/, /\b(baja|bajar|desciende|descender|abajo)/,
     /\b(deten|parate|alto|frena|stop|quieto)/, /\b(sonido|bocina|claxon|pita|suena)/, /\b(luz|luces|foco)/,
     /\b(enciende|prende|apaga)/,
   ];
@@ -51,14 +51,64 @@ export class GuardiaTexto {
   }
 }
 
+/**
+ * Palabra de activación. Se puede platicar normal: el vehículo solo atiende lo dicho DESPUÉS
+ * de la palabra ("ya casi acabo… carrito, pala arriba" → "pala arriba"). Sin la palabra no hay
+ * orden; si aparece varias veces con algo después de cada una, son varias órdenes. Misma regla
+ * que el servicio auxiliar (schemas.PalabraClave).
+ */
+export class PalabraClave {
+  static VARIANTES = { carrito: ["carrito", "carito", "karrito", "karito", "carritos"] };
+  #palabra;
+  #formas;
+
+  constructor(palabra = CONFIG.PALABRA_CLAVE) {
+    this.#palabra = normalizar(palabra);
+    this.#formas = new Set(PalabraClave.VARIANTES[this.#palabra] ?? [this.#palabra]);
+  }
+
+  get palabra() {
+    return this.#palabra;
+  }
+
+  get activa() {
+    return this.#palabra !== "";
+  }
+
+  /** @returns {string[]|null} lo dicho después de cada aparición; null si no aparece */
+  segmentos(texto) {
+    const palabras = normalizar(texto).split(" ").filter(Boolean);
+    const posiciones = palabras.flatMap((p, i) => (this.#formas.has(p) ? [i] : []));
+    if (!posiciones.length) return null;
+    const cortes = [...posiciones, palabras.length];
+    return posiciones.map((a, k) => palabras.slice(a + 1, cortes[k + 1]).join(" "));
+  }
+
+  /** @returns {{orden: string|null, motivo: string}} */
+  separar(texto) {
+    if (!this.activa) {
+      const orden = normalizar(texto);
+      return { orden: orden || null, motivo: orden ? "" : "Texto vacío" };
+    }
+    const segmentos = this.segmentos(texto);
+    if (segmentos === null) return { orden: null, motivo: `No dijiste «${this.#palabra}»: no era una orden para el vehículo` };
+    const conOrden = segmentos.filter(Boolean);
+    if (!conOrden.length) return { orden: null, motivo: `Dijiste «${this.#palabra}» pero ninguna orden después` };
+    if (conOrden.length > 1) return { orden: null, motivo: `Dijiste «${this.#palabra}» varias veces con órdenes distintas: di una sola` };
+    return { orden: conOrden[0], motivo: "" };
+  }
+}
+
 /** Valida el JSON de la IA contra el catálogo real. */
 export class ValidadorPropuesta {
   static PATRON = /^[A-Z][A-Z0-9_]{1,59}$/;
   #catalogo;
+  #clave;
 
-  /** @param {{codigo: number, nombre: string, activo?: boolean}[]} catalogo */
-  constructor(catalogo) {
+  /** @param {{codigo: number, nombre: string, activo?: boolean}[]} catalogo  @param {PalabraClave} [clave] */
+  constructor(catalogo, clave = new PalabraClave()) {
     this.#catalogo = catalogo.filter((c) => c.activo !== false);
+    this.#clave = clave;
   }
 
   /**
@@ -73,17 +123,20 @@ export class ValidadorPropuesta {
     if (codigo !== null && typeof codigo !== "string") return rechazo("«codigo» no es texto ni null", transcripcion);
     if (!Number.isInteger(duracion)) return rechazo("«duracion_ms» no es entero", transcripcion);
 
+    if (!transcripcion.trim()) return rechazo(valido ? "Sin transcripción (silencio)" : json.motivo || "Sin voz reconocida", transcripcion);
+    // La palabra clave se revisa sin confiar en la IA; negación y varias órdenes, solo en la orden
+    const { orden, motivo } = this.#clave.separar(transcripcion);
+    if (orden === null) return rechazo(motivo, transcripcion);
     if (!valido) return rechazo(json.motivo || "No es una orden válida del catálogo", transcripcion);
-    if (!transcripcion.trim()) return rechazo("Sin transcripción (silencio)", transcripcion);
     if (!codigo || !ValidadorPropuesta.PATRON.test(codigo)) return rechazo("Código con formato no permitido", transcripcion);
     const comando = this.#catalogo.find((c) => c.nombre === codigo);
     if (!comando) return rechazo(`${codigo} no está en el catálogo del vehículo`, transcripcion);
     if (duracion < CONFIG.DURACION_MIN_MS || duracion > CONFIG.DURACION_MAX_MS) {
       return rechazo(`Duración fuera de rango (${CONFIG.DURACION_MIN_MS}–${CONFIG.DURACION_MAX_MS} ms)`, transcripcion);
     }
-    if (GuardiaTexto.negada(transcripcion)) return rechazo("La frase tiene una negación", transcripcion);
-    if (GuardiaTexto.multiple(transcripcion)) return rechazo("La frase tiene varias órdenes", transcripcion);
-    return { ok: true, motivo: "", comando: { codigo: comando.codigo, nombre: comando.nombre }, duracionMs: duracion, transcripcion };
+    if (GuardiaTexto.negada(orden)) return rechazo("La orden tiene una negación", transcripcion);
+    if (GuardiaTexto.multiple(orden)) return rechazo("Pide varias acciones a la vez: di una sola", transcripcion);
+    return { ok: true, motivo: "", comando: { codigo: comando.codigo, nombre: comando.nombre }, duracionMs: duracion, transcripcion, orden };
   }
 }
 

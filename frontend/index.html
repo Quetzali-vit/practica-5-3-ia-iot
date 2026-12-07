@@ -90,6 +90,19 @@
             <label class="form-check-label" for="habilitar"><b>Habilitar control por voz</b> <span class="small text-secondary">(habilitación explícita)</span></label>
           </div>
 
+          <div class="escucha mt-2" id="caja-escucha">
+            <div class="form-check form-switch mb-1">
+              <input class="form-check-input" type="checkbox" role="switch" id="escucha">
+              <label class="form-check-label" for="escucha"><b>Escucha continua</b> <span class="small text-secondary">(manos libres con la palabra clave)</span></label>
+            </div>
+            <p class="small mb-1">
+              Habla normal: solo se atiende lo que digas <b>después de «<span class="palabra-clave">carrito</span>»</b>.
+              Ej.: «<i>…ya casi acabo. <b>Carrito, pala arriba</b></i>».
+              Luego di «<b>carrito confirma</b>» o «<b>carrito cancela</b>». «<b>Carrito alto</b>» detiene sin IA.
+            </p>
+            <p class="small text-secondary mb-0" id="escucha-estado" aria-live="polite">Escucha apagada</p>
+          </div>
+
           <div class="microfono mt-3">
             <canvas id="onda" width="640" height="96" aria-hidden="true"></canvas>
             <div class="d-flex justify-content-between small mt-1">
@@ -110,14 +123,15 @@
           <p class="aviso-voz small mt-2 mb-0" id="aviso-privacidad">
             <i class="bi bi-info-circle" aria-hidden="true"></i>
             Tu voz se envía al proveedor de IA que elijas (Google Gemini o Groq) a través del servicio auxiliar. No se guarda.
-            No grabes a otras personas.
+            No grabes a otras personas. En <b>escucha continua</b> el navegador transcribe con su propio servicio de voz
+            (en Chrome, servidores de Google) y a la IA solo se envía la orden que sigue a «carrito», nunca lo que platicas.
           </p>
 
           <details class="texto-prueba mt-3" id="texto-prueba">
             <summary><span class="badge text-bg-warning">PRUEBA</span> Entrada de texto (sin micrófono)</summary>
             <form id="form-texto" class="d-flex gap-2 mt-2">
               <label class="visually-hidden" for="texto">Frase de prueba</label>
-              <input class="form-control form-control-sm" id="texto" maxlength="200" placeholder="Ej.: levanta el brazo" autocomplete="off">
+              <input class="form-control form-control-sm" id="texto" maxlength="200" placeholder="Ej.: carrito, levanta el brazo" autocomplete="off">
               <button class="btn btn-sm btn-outline-warning" type="submit" id="btn-texto" disabled>Interpretar</button>
             </form>
             <p class="small text-secondary mb-0 mt-1">Esto NO es voz: es texto de prueba identificado como tal en la consola.</p>
