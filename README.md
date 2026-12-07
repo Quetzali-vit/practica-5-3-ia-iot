@@ -282,6 +282,26 @@ Respuestas: **200** propuesta (válida o rechazada con `motivo`) · 401 sesión 
    (`deploy/Caddyfile.ejemplo`) y recarga Caddy. El certificado HTTPS es el mismo; el puerto 8001 no se abre.
 5. Comprueba: `https://quetzali-iot.duckdns.org/voice/interpret` con GET debe responder **405** (existe y solo acepta POST).
 
+**Cómo quedó en el EC2 (Windows Server, 07/12/2026):**
+- Código en `C:\voz-iot\practica-5-3-ia-iot-main` (ZIP de GitHub; fuera de `htdocs`, así XAMPP nunca sirve el `.env`).
+- `backend\.venv` con Python 3.14; las 92 pruebas pasan también en el servidor.
+- `backend\.env` solo legible por Administrators y SYSTEM; `CORS_ORIGINS` solo con GitHub Pages.
+- Tarea programada **Voz-IoT** (al iniciar el sistema, cuenta SYSTEM, se reinicia sola si se cae):
+  `python -m uvicorn main:app --host 127.0.0.1 --port 8001`. Junto a las que ya existían: API-Vehiculo-IoT y Caddy.
+- `C:\caddy\Caddyfile` con `handle /voice/*` → `127.0.0.1:8001` y lo demás → `127.0.0.1:8000`. Respaldo del original:
+  `C:\caddy\Caddyfile.antes-voz-20261207-032533`. Se recargó con `caddy reload` (sin reiniciar la API).
+
+Para **actualizar** después de un `git push` (PowerShell como administrador en el servidor):
+
+```powershell
+Stop-ScheduledTask Voz-IoT
+Invoke-WebRequest https://github.com/Quetzali-vit/practica-5-3-ia-iot/archive/refs/heads/main.zip -OutFile C:\voz-iot\repo.zip -UseBasicParsing
+Expand-Archive C:\voz-iot\repo.zip -DestinationPath C:\voz-iot -Force; Remove-Item C:\voz-iot\repo.zip
+Start-ScheduledTask Voz-IoT
+```
+
+El `.env` y el `.venv` no vienen en el ZIP, así que se conservan.
+
 Mientras no esté en EC2, la página publicada se puede probar con el servicio en tu computadora: **Ajustes** →
 `http://127.0.0.1:8001`. Chrome pedirá permiso de **acceso a la red local** la primera vez: acéptalo.
 
@@ -391,5 +411,10 @@ Quetzali Vite Cruz · Ingeniería en Sistemas Computacionales · TecNM campus Pa
   lista («échate un bailecito» → Bailar, «vamos a festejar» → Fiesta). Rechazadas: «carrito, no bailes», «baila»
   sin palabra clave y «haz un círculo y luego un cuadrado». Siguen bien «pala arriba», «avanza» y «prende la luz».
   La instrucción creció a unos 2900 caracteres; con una orden cada 7 s no hubo 429.
-- Pendiente: rutinas con el carrito físico (calibrar los 90°), micrófono real en la página publicada, envío REST real con confirmación y evento WSS externo en Postman,
-  despliegue del servicio en EC2 y prueba en teléfono.
+- 07/12/2026: **Desplegado en EC2.** Por HTTPS: `/` y `/salud` siguen en 200; `/voice/interpret` GET 405, POST sin token
+  401 «Inicia sesión para usar la voz»; preflight CORS de Pages 200 y de otro origen 400. Groq real desde el servidor:
+  «carrito, pala arriba» → SUBIR_BRAZO (1.6 s), «carrito, haz un cuadrado» → RUTINA_CUADRADO (0.56 s),
+  «carrito, salúdame» → RUTINA_SALUDAR (0.54 s), «carrito, no bailes» → rechazada. La página publicada marca
+  **IA: En línea** (antes «No desplegado»).
+- Pendiente: probar con sesión iniciada en la página publicada (micrófono real, envío REST con confirmación y evento
+  WSS), rutinas con el carrito físico (calibrar los 90°) y prueba en teléfono.
