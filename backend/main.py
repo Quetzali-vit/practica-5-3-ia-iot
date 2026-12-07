@@ -23,6 +23,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from providers import ConstructorInstruccion, ProveedorGemini, ProveedorGroq, RegistroProveedores
+from rutinas import RepertorioRutinas
 from schemas import ErrorServicio, PalabraClave, RespuestaInterpretacion
 from servicios import ClienteApiIoT, ErrorServicioVoz, InterpreteVoz, LimitadorPeticiones, ValidadorAudio
 
@@ -46,6 +47,7 @@ class Configuracion:
     ia_timeout_s: float = 20
     limite_por_minuto: int = 10
     palabra_clave: str = "carrito"  # vacía = sin palabra de activación
+    rutinas_archivo: str = ""  # vacío = frontend/rutinas.json del mismo repositorio
 
     @classmethod
     def desde_entorno(cls) -> "Configuracion":
@@ -64,6 +66,7 @@ class Configuracion:
             ia_timeout_s=float(e("IA_TIMEOUT_S", cls.ia_timeout_s)),
             limite_por_minuto=int(e("LIMITE_POR_MINUTO", cls.limite_por_minuto)),
             palabra_clave=e("PALABRA_CLAVE", cls.palabra_clave).strip(),
+            rutinas_archivo=e("RUTINAS_ARCHIVO", cls.rutinas_archivo).strip(),
         )
 
 
@@ -105,8 +108,8 @@ class LimiteCuerpo:
 
 
 def crear_app(config: Configuracion | None = None, *, registro: RegistroProveedores | None = None,
-              api: ClienteApiIoT | None = None) -> FastAPI:
-    """Fábrica de la aplicación. Las pruebas inyectan proveedores y API simulados."""
+              api: ClienteApiIoT | None = None, rutinas: RepertorioRutinas | None = None) -> FastAPI:
+    """Fábrica de la aplicación. Las pruebas inyectan proveedores, API y rutinas simulados."""
     config = config or Configuracion.desde_entorno()
     registro = registro or RegistroProveedores(
         ProveedorGemini(config.gemini_api_key, config.gemini_model, config.ia_timeout_s),
@@ -115,7 +118,9 @@ def crear_app(config: Configuracion | None = None, *, registro: RegistroProveedo
     validador_audio = ValidadorAudio(config.max_audio_bytes, config.max_audio_ms)
     limitador = LimitadorPeticiones(config.limite_por_minuto)
     clave = PalabraClave(config.palabra_clave) if config.palabra_clave else None
-    interprete = InterpreteVoz(registro, ConstructorInstruccion(clave), config.ia_timeout_s, clave)
+    rutinas = rutinas if rutinas is not None else RepertorioRutinas.cargar(config.rutinas_archivo or None)
+    registro_log.info("Rutinas cargadas: %d", len(rutinas))
+    interprete = InterpreteVoz(registro, ConstructorInstruccion(clave), config.ia_timeout_s, clave, rutinas)
     http_propio: list[httpx.AsyncClient] = []
 
     @asynccontextmanager

@@ -136,18 +136,23 @@ export class ValidadorPropuesta {
   static PATRON = /^[A-Z][A-Z0-9_]{1,59}$/;
   #catalogo;
   #clave;
+  #rutinas;
 
-  /** @param {{codigo: number, nombre: string, activo?: boolean}[]} catalogo  @param {PalabraClave} [clave] */
-  constructor(catalogo, clave = new PalabraClave()) {
+  /**
+   * @param {{codigo: number, nombre: string, activo?: boolean}[]} catalogo  @param {PalabraClave} [clave]
+   * @param {{buscar: (nombre: string) => object|null}|null} [rutinas] repertorio YA filtrado para este catálogo
+   */
+  constructor(catalogo, clave = new PalabraClave(), rutinas = null) {
     this.#catalogo = catalogo.filter((c) => c.activo !== false);
     this.#clave = clave;
+    this.#rutinas = rutinas;
   }
 
   /**
-   * @returns {{ok: boolean, motivo: string, comando: object|null, duracionMs: number, transcripcion: string}}
+   * @returns {{ok: boolean, motivo: string, comando: object|null, rutina: object|null, duracionMs: number, transcripcion: string}}
    */
   validar(json) {
-    const rechazo = (motivo, transcripcion = "") => ({ ok: false, motivo, comando: null, duracionMs: 0, transcripcion });
+    const rechazo = (motivo, transcripcion = "") => ({ ok: false, motivo, comando: null, rutina: null, duracionMs: 0, transcripcion });
     if (!json || typeof json !== "object" || Array.isArray(json)) return rechazo("Respuesta sin forma de objeto JSON");
     const { valido, transcripcion, codigo, duracion_ms: duracion } = json;
     if (typeof valido !== "boolean") return rechazo("«valido» no es booleano");
@@ -162,16 +167,20 @@ export class ValidadorPropuesta {
     if (!valido) return rechazo(json.motivo || "No es una orden válida del catálogo", transcripcion);
     if (!codigo || !ValidadorPropuesta.PATRON.test(codigo)) return rechazo("Código con formato no permitido", transcripcion);
     const comando = this.#catalogo.find((c) => c.nombre === codigo);
-    if (!comando) return rechazo(`${codigo} no está en el catálogo del vehículo`, transcripcion);
+    // Una rutina solo vale si está en el repertorio filtrado para el catálogo REAL de este vehículo
+    const rutina = comando ? null : this.#rutinas?.buscar(codigo) ?? null;
+    if (!comando && !rutina) return rechazo(`${codigo} no está en el catálogo del vehículo`, transcripcion);
     if (duracion < CONFIG.DURACION_MIN_MS || duracion > CONFIG.DURACION_MAX_MS) {
       return rechazo(`Duración fuera de rango (${CONFIG.DURACION_MIN_MS}–${CONFIG.DURACION_MAX_MS} ms)`, transcripcion);
     }
     if (GuardiaTexto.manipulacion(transcripcion)) return rechazo("La frase intenta cambiar las reglas", transcripcion);
-    const objeto = GuardiaTexto.contradice(orden, codigo);
+    // Las rutinas usan varios objetos a propósito (saludar mueve la pala): no aplica la coherencia
+    const objeto = rutina ? null : GuardiaTexto.contradice(orden, codigo);
     if (objeto) return rechazo(`La IA propuso ${codigo} pero la orden habla de «${objeto}»`, transcripcion);
     if (GuardiaTexto.negada(orden)) return rechazo("La orden tiene una negación", transcripcion);
     if (GuardiaTexto.multiple(orden)) return rechazo("Pide varias acciones a la vez: di una sola", transcripcion);
-    return { ok: true, motivo: "", comando: { codigo: comando.codigo, nombre: comando.nombre }, duracionMs: duracion, transcripcion, orden };
+    if (rutina) return { ok: true, motivo: "", comando: null, rutina, duracionMs: rutina.duracionMs, transcripcion, orden };
+    return { ok: true, motivo: "", comando: { codigo: comando.codigo, nombre: comando.nombre }, rutina: null, duracionMs: duracion, transcripcion, orden };
   }
 }
 
@@ -218,6 +227,7 @@ export class CommandController {
   #activo = null;          // { id, comando, pulso }
   #caducidad = null;
   #catalogo = [];
+  #rutinas = null;          // RepertorioRutinas completo; se filtra con el catálogo al validar
 
   /**
    * @param {{real: {enviar: Function}, simulado?: {enviar: Function},
@@ -251,6 +261,16 @@ export class CommandController {
 
   set catalogo(lista) {
     this.#catalogo = Array.isArray(lista) ? lista : [];
+  }
+
+  /** @param {{para: (catalogo: object[]) => object}|null} repertorio */
+  set rutinas(repertorio) {
+    this.#rutinas = repertorio && typeof repertorio.para === "function" ? repertorio : null;
+  }
+
+  /** Rutinas que este vehículo puede hacer (todas sus órdenes existen en el catálogo real). */
+  get rutinasDisponibles() {
+    return this.#rutinas ? this.#rutinas.para(this.#catalogo) : null;
   }
 
   // ------------------------------------------------------------------ habilitar / desarmar
@@ -321,23 +341,27 @@ export class CommandController {
       this.#onRegistro("aviso", "Respuesta de la IA tardía: se ignora");
       return { ok: false, motivo: "tardía" };
     }
-    const resultado = new ValidadorPropuesta(this.#catalogo).validar(json);
+    const resultado = new ValidadorPropuesta(this.#catalogo, new PalabraClave(), this.rutinasDisponibles).validar(json);
     if (!resultado.ok) {
       this.#cambiar(ESTADOS.LISTO, `Rechazada: ${resultado.motivo}`);
       this.#onRegistro("rechazo", `Propuesta rechazada (sin movimiento): ${resultado.motivo}`);
       return { ok: false, motivo: resultado.motivo };
     }
+    const { rutina, comando } = resultado;
     this.#propuesta = {
       id: ++this.#secuencia,
-      comando: resultado.comando,
-      tipo: tipoDeComando(resultado.comando.nombre),
+      comando,
+      rutina,
+      tipo: rutina ? "rutina" : tipoDeComando(comando.nombre),
       duracionMs: resultado.duracionMs,
       transcripcion: resultado.transcripcion,
       vence: this.#ahora() + CONFIG.PROPUESTA_VIGENCIA_MS,
     };
     this.#caducidad = this.#programar(() => this.cancelar("La propuesta caducó sin confirmar"), CONFIG.PROPUESTA_VIGENCIA_MS);
     this.#cambiar(ESTADOS.PROPUESTA, "Revisa la propuesta y confirma");
-    this.#onRegistro("propuesta", `Propuesta: ${resultado.comando.nombre} (${resultado.comando.codigo}) · ${resultado.duracionMs} ms`);
+    this.#onRegistro("propuesta", rutina
+      ? `Propuesta: rutina ${rutina.titulo} (${rutina.nombre}) · ${rutina.pasos.length} pasos · ${rutina.duracionMs} ms`
+      : `Propuesta: ${comando.nombre} (${comando.codigo}) · ${resultado.duracionMs} ms`);
     return { ok: true };
   }
 
@@ -364,6 +388,7 @@ export class CommandController {
     }
     this.#desprogramar(this.#caducidad);
     this.#propuesta = null;
+    if (propuesta.rutina) return this.#ejecutarRutina(propuesta.rutina);
     const id = ++this.#secuencia;
     this.#activo = { id, comando: propuesta.comando, tipo: propuesta.tipo, duracionMs: propuesta.duracionMs, pulso: null };
     this.#cambiar(ESTADOS.CONFIRMADO, `Enviando ${propuesta.comando.nombre}…`);
@@ -402,6 +427,77 @@ export class CommandController {
     return { ok: true, status: resultado.status, datos: resultado.datos };
   }
 
+  /**
+   * Rutina confirmada UNA vez: sus pasos fijos salen uno a la vez por el mismo adaptador.
+   * Cada movimiento dura lo que dice el paso; antes de una función (luz, sonido) y al final
+   * se manda DETENER. DETENER, WSS perdido o pantalla oculta la cortan en cualquier paso.
+   */
+  async #ejecutarRutina(rutina) {
+    const id = ++this.#secuencia;
+    const total = rutina.pasos.length;
+    this.#activo = { id, comando: null, rutina, tipo: "rutina", duracionMs: rutina.duracionMs, pulso: null, paso: 0, soltar: null };
+    const adaptador = this.#modo === "real" ? this.#real : this.#simulado;
+    const vigente = () => this.#activo?.id === id && id > this.#ultimoStop;
+    const esMovimiento = (nombre) => ["desplazamiento", "mecanismo"].includes(tipoDeComando(nombre));
+    const enviados = [];
+    this.#onRegistro("info", `Rutina ${rutina.titulo}: ${total} pasos · ${rutina.duracionMs} ms`);
+
+    for (let i = 0; i < total; i++) {
+      const paso = rutina.pasos[i];
+      const fila = this.#catalogo.find((c) => c.nombre === paso.comando && c.activo !== false);
+      if (!fila) {
+        this.#activo = null;
+        this.falla(`La rutina ${rutina.titulo} usa ${paso.comando}, que ya no está en el catálogo`);
+        await this.#enviarStop("respaldo");
+        return { ok: false, motivo: "catalogo", pasos: enviados };
+      }
+      const comando = { codigo: fila.codigo, nombre: fila.nombre };
+      this.#activo.paso = i + 1;
+      this.#cambiar(ESTADOS.CONFIRMADO, `${rutina.titulo} · paso ${i + 1}/${total}: ${comando.nombre}`);
+
+      let resultado;
+      try {
+        resultado = await adaptador.enviar(comando);
+      } catch (error) {
+        if (!vigente()) return { ok: false, motivo: "superado", pasos: enviados };
+        this.#activo = null;
+        this.falla(`La rutina ${rutina.titulo} falló en el paso ${i + 1} (${comando.nombre}): ${error?.message || "error"}`);
+        if (error?.status > 0) await this.#enviarStop("respaldo");
+        return { ok: false, motivo: "error", error, pasos: enviados };
+      }
+      if (!vigente()) {
+        this.#onRegistro("aviso", `Respuesta tardía de ${comando.nombre} (rutina) después de DETENER: se ignora`);
+        if (this.#modo === "real") this.#enviarStop("respaldo");
+        return { ok: false, motivo: "superado", pasos: enviados };
+      }
+      enviados.push(comando);
+      const etiqueta = this.#modo === "real" ? `HTTP ${resultado.status} aceptado` : "simulado";
+      this.#onRegistro("http", `Rutina ${i + 1}/${total} · ${comando.nombre} (${comando.codigo}): ${etiqueta}`, resultado.datos);
+
+      // Esperar lo que dura el paso (movimiento) o la pausa (función); DETENER la suelta al instante
+      await new Promise((soltar) => {
+        this.#activo.soltar = soltar;
+        this.#activo.pulso = this.#programar(soltar, paso.ms);
+      });
+      if (!vigente()) return { ok: false, motivo: "detenida", pasos: enviados };
+      this.#activo.pulso = null;
+      this.#activo.soltar = null;
+
+      const siguiente = rutina.pasos[i + 1];
+      if (esMovimiento(comando.nombre) && siguiente && !esMovimiento(siguiente.comando)) {
+        await this.#enviarStop("rutina");  // que la luz o el sonido no ocurran con un motor en marcha
+        if (!vigente()) return { ok: false, motivo: "detenida", pasos: enviados };
+      }
+    }
+
+    this.#activo = null;
+    const ok = await this.#enviarStop("fin de rutina");
+    if (this.#estado === ESTADOS.CONFIRMADO) {
+      this.#cambiar(ESTADOS.LISTO, ok ? `Rutina ${rutina.titulo} terminada` : "No se pudo confirmar DETENER");
+    }
+    return { ok: true, rutina: rutina.nombre, pasos: enviados };
+  }
+
   async #finPulso(id) {
     if (!this.#activo || this.#activo.id !== id) return;
     const comando = this.#activo.comando;
@@ -420,7 +516,9 @@ export class CommandController {
   async detener(fuente = "boton", { conSesion = this.#modo === "real" } = {}) {
     this.#ultimoStop = ++this.#secuencia;
     if (this.#activo?.pulso) this.#desprogramar(this.#activo.pulso);
+    const soltar = this.#activo?.soltar;  // una rutina esperando su paso termina (y ve que ya no es vigente)
     this.#activo = null;
+    soltar?.();
     this.#invalidarPropuesta();
     this.#cambiar(ESTADOS.DESARMADO, `DETENER (${fuente}): desarmado`);
     if (!conSesion) {

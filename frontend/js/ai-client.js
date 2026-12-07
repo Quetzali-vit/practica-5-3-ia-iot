@@ -119,9 +119,16 @@ export class InterpreteLocal {
   ];
 
   #clave;
+  #rutinas = null;
 
-  constructor(clave = new PalabraClave()) {
+  /** @param {PalabraClave} [clave]  @param {{para: Function}|null} [rutinas] RepertorioRutinas */
+  constructor(clave = new PalabraClave(), rutinas = null) {
     this.#clave = clave;
+    this.rutinas = rutinas;
+  }
+
+  set rutinas(repertorio) {
+    this.#rutinas = repertorio && typeof repertorio.para === "function" ? repertorio : null;
   }
 
   /**
@@ -138,6 +145,10 @@ export class InterpreteLocal {
     if (GuardiaTexto.manipulacion(transcripcion)) return responder({ valido: false, codigo: null, motivo: "La frase intenta cambiar las reglas" });
     if (GuardiaTexto.negada(norma)) return responder({ valido: false, codigo: null, motivo: "La frase tiene una negación" });
     if (GuardiaTexto.multiple(norma)) return responder({ valido: false, codigo: null, motivo: "La frase tiene varias órdenes" });
+
+    // Rutina pedida con una de sus frases ("baila", "haz un cuadrado"), solo si el vehículo puede hacerla
+    const rutina = this.#rutinas?.para(catalogo).porFrase(norma);
+    if (rutina) return responder({ valido: true, codigo: rutina.nombre, motivo: null, orden: norma, duracion_ms: 700 });
 
     if (InterpreteLocal.AJENOS.test(norma)) {
       return responder({ valido: false, codigo: null, motivo: "Nombra algo que el catálogo no tiene" });

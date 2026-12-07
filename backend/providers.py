@@ -83,8 +83,14 @@ class ConstructorInstruccion:
     def __init__(self, palabra_clave: PalabraClave | None = None):
         self._clave = palabra_clave
 
-    def construir(self, catalogo: list[ComandoCatalogo]) -> str:
+    def construir(self, catalogo: list[ComandoCatalogo], rutinas=None) -> str:
+        """`rutinas`: RepertorioRutinas YA filtrado para este catálogo (o None)."""
         activos = [c for c in catalogo if c.activo]
+        seccion_rutinas = ""
+        if rutinas is not None and len(rutinas):
+            lista_rutinas = "\n".join(f"- {r.nombre}: {r.titulo} ({', '.join(r.frases[:3])})" for r in rutinas)
+            seccion_rutinas = ("Rutinas fijas (secuencias ya programadas; si pide una, codigo = su nombre):\n"
+                               f"{lista_rutinas}\n")
         nombres = {c.nombre for c in activos}
         palabra = self._clave.palabra if self._clave else None
         quitar = (lambda f: f) if palabra else (lambda f: f.split("carrito", 1)[-1].lstrip(" ,."))
@@ -105,9 +111,9 @@ class ConstructorInstruccion:
 {{"valido":bool,"transcripcion":str,"codigo":str|null,"duracion_ms":int}}
 {activacion}Catálogo (codigo = uno de estos nombres, exacto):
 {lineas}
-Reglas:
+{seccion_rutinas}Reglas:
 - transcripcion: todo lo dicho, literal{f', con «{palabra}»' if palabra else ''}; "" si no hay voz clara.
-- Exactamente una acción del catálogo -> valido=true y su nombre. Si no -> valido=false, codigo=null: negación,
+- Exactamente una acción del catálogo o una rutina -> valido=true y su nombre. Si no -> valido=false, codigo=null: negación,
   ambigua ("muévete"), varias acciones, plática, ruido o fuera del catálogo.
 - duracion_ms {DURACION_MIN_MS}-{DURACION_MAX_MS}: {DURACION_MIN_MS} con "un poco/poquito", {DURACION_MAX_MS} con "mucho/más", si no 700.
 - Sinónimos: adelante/sigue=AVANZAR; atrás/reversa=RETROCEDER; gira a la izquierda/derecha (el vehículo)=GIRAR_*;

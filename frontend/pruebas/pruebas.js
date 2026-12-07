@@ -7,6 +7,7 @@ import { ErrorApi } from "../js/api-client.js";
 import { ConvertidorWav, ErrorAudio, Grabacion, RevisorGrabacion } from "../js/audio-manager.js";
 import { WsClient } from "../js/ws-client.js";
 import { EscuchaContinua, InterpreteDeEscucha } from "../js/escucha.js";
+import { RepertorioRutinas, Rutina } from "../js/rutinas.js";
 
 const resultados = [];
 async function prueba(nombre, fn) {
@@ -504,6 +505,187 @@ await prueba("WSS: filtra por vehículo, ignora no-JSON y reintenta con límite"
   sockets[0].emitir("close", { code: 4403 });
   igual("desconectado", estados.at(-1), "sin permiso no reintenta");
   ws.cerrar();
+});
+
+// ============================================================ rutinas (bailar, saludar, cuadrado…)
+const repertorio = await RepertorioRutinas.cargar({ url: new URL("../rutinas.json", import.meta.url) });
+const paso = (comando, ms = 500) => [comando, ms];
+
+await prueba("rutinas.json: carga las 12 rutinas y todas caben en el catálogo del vehículo 1", () => {
+  igual(12, repertorio.tamano);
+  igual(12, repertorio.para(CATALOGO).tamano);
+  for (const r of repertorio.lista) {
+    verdad(r.duracionMs <= Rutina.DURACION_MAX_MS, r.nombre);
+    verdad(!r.requiere.has("DETENER"), `${r.nombre} sin DETENER adentro`);
+  }
+  const cuadrado = repertorio.buscar("RUTINA_CUADRADO");
+  igual("AVANZAR,GIRAR_DERECHA,AVANZAR,GIRAR_DERECHA,AVANZAR,GIRAR_DERECHA,AVANZAR,GIRAR_DERECHA", cuadrado.pasos.map((p) => p.comando).join());
+});
+
+await prueba("rutina mal formada se rechaza: DETENER dentro, paso fuera de rango, nombre o tamaño inválidos", () => {
+  const malas = [
+    { nombre: "RUTINA_X", titulo: "x", pasos: [paso("AVANZAR"), paso("DETENER")] },
+    { nombre: "RUTINA_X", titulo: "x", pasos: [paso("AVANZAR", 5000)] },
+    { nombre: "RUTINA_X", titulo: "x", pasos: [paso("AVANZAR", 100)] },
+    { nombre: "BAILAR", titulo: "x", pasos: [paso("AVANZAR")] },
+    { nombre: "RUTINA_X", titulo: "x", pasos: [] },
+    { nombre: "RUTINA_X", titulo: "x", pasos: Array.from({ length: 13 }, () => paso("AVANZAR")) },
+  ];
+  for (const datos of malas) {
+    let fallo = false;
+    try { new Rutina(datos); } catch { fallo = true; }
+    verdad(fallo, JSON.stringify(datos).slice(0, 60));
+  }
+  const avisos = [];
+  const r = RepertorioRutinas.desdeDatos({ rutinas: [...malas, { nombre: "RUTINA_OK", titulo: "ok", pasos: [paso("LUZ")] }] }, (t) => avisos.push(t));
+  igual(1, r.tamano, "solo la buena");
+  igual(malas.length, avisos.length);
+});
+
+await prueba("solo se ofrecen las rutinas cuyos comandos existen en el catálogo real", () => {
+  const sinCabina = CATALOGO.filter((c) => !c.nombre.startsWith("CABINA"));
+  const disponibles = repertorio.para(sinCabina);
+  igual(false, disponibles.contiene("RUTINA_BAILAR"), "bailar usa la cabina");
+  igual(true, disponibles.contiene("RUTINA_CUADRADO"));
+  const inactivo = CATALOGO.map((c) => (c.nombre === "SONIDO" ? { ...c, activo: false } : c));
+  igual(false, repertorio.para(inactivo).contiene("RUTINA_SALUDAR"), "comando inactivo");
+});
+
+await prueba("frases: baila, salúdame, dime hola, haz un cuadrado → su rutina", () => {
+  const casos = { "baila": "RUTINA_BAILAR", "salúdame": "RUTINA_SALUDAR", "dime hola": "RUTINA_SALUDAR",
+    "haz un cuadrado": "RUTINA_CUADRADO", "da una vuelta": "RUTINA_VUELTA", "excava": "RUTINA_EXCAVAR", "avanza": null };
+  for (const [frase, esperado] of Object.entries(casos)) igual(esperado, repertorio.porFrase(frase)?.nombre ?? null, frase);
+});
+
+await prueba("validador: acepta una rutina disponible; sin repertorio o con negación, la rechaza", () => {
+  const conRutinas = new ValidadorPropuesta(CATALOGO, new PalabraClave(), repertorio.para(CATALOGO));
+  const r = conRutinas.validar(json({ transcripcion: "carrito, haz un cuadrado", codigo: "RUTINA_CUADRADO" }));
+  igual(true, r.ok, r.motivo);
+  igual(null, r.comando);
+  igual("RUTINA_CUADRADO", r.rutina.nombre);
+  igual(6800, r.duracionMs, "la duración es la de la rutina, no la de la IA");
+  igual(false, validador.validar(json({ transcripcion: "carrito baila", codigo: "RUTINA_BAILAR" })).ok, "sin repertorio");
+  igual(false, conRutinas.validar(json({ transcripcion: "carrito no bailes", codigo: "RUTINA_BAILAR" })).ok, "negada");
+  igual(false, conRutinas.validar(json({ transcripcion: "carrito baila y luego avanza", codigo: "RUTINA_BAILAR" })).ok, "múltiple");
+  igual(false, conRutinas.validar(json({ transcripcion: "carrito vuela", codigo: "RUTINA_VOLAR" })).ok, "inventada");
+  igual(false, conRutinas.validar(json({ transcripcion: "baila", codigo: "RUTINA_BAILAR" })).ok, "sin palabra clave");
+  const sinCabina = new ValidadorPropuesta(CATALOGO.filter((c) => !c.nombre.startsWith("CABINA")), new PalabraClave(), repertorio.para(CATALOGO.filter((c) => !c.nombre.startsWith("CABINA"))));
+  igual(false, sinCabina.validar(json({ transcripcion: "carrito baila", codigo: "RUTINA_BAILAR" })).ok, "no disponible");
+});
+
+await prueba("intérprete local reconoce rutinas por su frase y sigue reconociendo órdenes simples", async () => {
+  const conRutinas = new InterpreteLocal(new PalabraClave(), repertorio);
+  igual("RUTINA_CUADRADO", (await conRutinas.interpretar({ texto: "carrito, haz un cuadrado", catalogo: CATALOGO })).codigo);
+  igual("RUTINA_SALUDAR", (await conRutinas.interpretar({ texto: "oye carrito salúdame", catalogo: CATALOGO })).codigo);
+  igual("RUTINA_SALUDAR", (await conRutinas.interpretar({ texto: "carrito dime hola", catalogo: CATALOGO })).codigo);
+  igual("RUTINA_BAILAR", (await conRutinas.interpretar({ texto: "carrito baila", catalogo: CATALOGO })).codigo);
+  igual("AVANZAR", (await conRutinas.interpretar({ texto: "carrito avanza", catalogo: CATALOGO })).codigo);
+  igual(false, (await conRutinas.interpretar({ texto: "carrito no bailes", catalogo: CATALOGO })).valido);
+});
+
+/** Árbitro con reloj falso que deja correr una rutina paso a paso. */
+function arbitroRutina({ fallaEn = null } = {}) {
+  const enviados = [];
+  const tareas = new Map();
+  let siguienteId = 0;
+  const real = {
+    async enviar(comando) {
+      enviados.push(comando.nombre);
+      if (fallaEn && comando.nombre === fallaEn) throw Object.assign(new Error("HTTP 500"), { status: 500 });
+      return { status: 201, datos: {} };
+    },
+  };
+  const c = new CommandController({
+    real,
+    programar: (fn, ms) => { tareas.set(++siguienteId, { fn, ms }); return siguienteId; },
+    desprogramar: (id) => tareas.delete(id),
+  });
+  c.catalogo = CATALOGO;
+  c.rutinas = repertorio;
+  const vaciar = () => new Promise((r) => setTimeout(r, 0));
+  // Corre UN temporizador pendiente (el paso en curso), sin contar la caducidad de la propuesta
+  const tic = async () => {
+    await vaciar();
+    const [id, t] = [...tareas].find(([, t]) => t.ms !== CONFIG.PROPUESTA_VIGENCIA_MS) ?? [];
+    if (id === undefined) return false;
+    tareas.delete(id);
+    await t.fn();
+    await vaciar();
+    return true;
+  };
+  return { c, enviados, tic, terminar: async () => { for (let i = 0; i < 50 && await tic(); i++); } };
+}
+
+await prueba("rutina cuadrado: UNA confirmación → 8 pasos en orden → DETENER al final", async () => {
+  const { c, enviados, terminar } = arbitroRutina();
+  c.cambiarModo("real");
+  c.habilitar({ sesion: true, wss: true });
+  igual(true, hastaPropuesta(c, json({ transcripcion: "carrito, haz un cuadrado", codigo: "RUTINA_CUADRADO" })).ok);
+  igual("rutina", c.propuesta.tipo);
+  const fin = c.confirmar(c.propuesta.id);
+  await terminar();
+  const r = await fin;
+  igual(true, r.ok);
+  igual(8, r.pasos.length);
+  igual("AVANZAR,GIRAR_DERECHA,AVANZAR,GIRAR_DERECHA,AVANZAR,GIRAR_DERECHA,AVANZAR,GIRAR_DERECHA,DETENER", enviados.join());
+  igual(ESTADOS.LISTO, c.estado);
+});
+
+await prueba("rutina: DETENER (carrito, alto) a la mitad la corta y no manda más pasos", async () => {
+  const { c, enviados, tic } = arbitroRutina();
+  c.cambiarModo("real");
+  c.habilitar({ sesion: true, wss: true });
+  hastaPropuesta(c, json({ transcripcion: "carrito, haz un cuadrado", codigo: "RUTINA_CUADRADO" }));
+  const fin = c.confirmar(c.propuesta.id);
+  await tic();
+  await tic();  // van 3 pasos enviados (AVANZAR, GIRAR_DERECHA, AVANZAR)
+  await c.detener("voz", { conSesion: true });
+  const r = await fin;
+  igual(false, r.ok);
+  igual("detenida", r.motivo);
+  igual("AVANZAR,GIRAR_DERECHA,AVANZAR,DETENER", enviados.join());
+  for (let i = 0; i < 5; i++) await tic();
+  igual("AVANZAR,GIRAR_DERECHA,AVANZAR,DETENER", enviados.join(), "no se reanuda");
+  igual(ESTADOS.DESARMADO, c.estado);
+});
+
+await prueba("rutina fiesta: DETENER antes del sonido que sigue a un movimiento (luz y sonido nunca con motor)", async () => {
+  const { c, enviados, terminar } = arbitroRutina();
+  c.cambiarModo("real");
+  c.habilitar({ sesion: true, wss: true });
+  hastaPropuesta(c, json({ transcripcion: "carrito, haz una fiesta", codigo: "RUTINA_FIESTA" }));
+  const fin = c.confirmar(c.propuesta.id);
+  await terminar();
+  igual(true, (await fin).ok);
+  igual("LUZ,SONIDO,CABINA_DERECHA,CABINA_IZQUIERDA,SUBIR_BRAZO,BAJAR_BRAZO,DETENER,SONIDO,LUZ,DETENER", enviados.join());
+});
+
+await prueba("rutina: si un paso falla → ERROR, se intenta DETENER y no sigue", async () => {
+  const { c, enviados, terminar } = arbitroRutina({ fallaEn: "GIRAR_DERECHA" });
+  c.cambiarModo("real");
+  c.habilitar({ sesion: true, wss: true });
+  hastaPropuesta(c, json({ transcripcion: "carrito, haz un cuadrado", codigo: "RUTINA_CUADRADO" }));
+  const fin = c.confirmar(c.propuesta.id);
+  await terminar();
+  const r = await fin;
+  igual(false, r.ok);
+  igual("AVANZAR,GIRAR_DERECHA,DETENER", enviados.join());
+  igual(ESTADOS.ERROR, c.estado);
+});
+
+await prueba("rutina: pantalla oculta o WSS perdido a mitad → DETENER y desarma", async () => {
+  for (const evento of ["paginaOculta", "perdidaWss"]) {
+    const { c, enviados, tic } = arbitroRutina();
+    c.cambiarModo("real");
+    c.habilitar({ sesion: true, wss: true });
+    hastaPropuesta(c, json({ transcripcion: "carrito baila", codigo: "RUTINA_BAILAR" }));
+    const fin = c.confirmar(c.propuesta.id);
+    await tic();
+    c[evento]();
+    igual(false, (await fin).ok, evento);
+    igual("GIRAR_IZQUIERDA,GIRAR_DERECHA,DETENER", enviados.join(), evento);
+    verdad(!c.habilitado, `${evento}: desarmado`);
+  }
 });
 
 // ============================================================ pintado

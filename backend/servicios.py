@@ -19,6 +19,7 @@ import httpx
 from pydantic import ValidationError
 
 from providers import Audio, ConstructorInstruccion, ErrorProveedor, RegistroProveedores, TiempoAgotado
+from rutinas import RepertorioRutinas
 from schemas import ComandoCatalogo, PalabraClave, PropuestaIA, RespuestaInterpretacion, ValidadorPropuesta
 
 
@@ -169,16 +170,19 @@ class InterpreteVoz:
     """Orquesta: proveedor → JSON estricto → validación con el catálogo real → respuesta."""
 
     def __init__(self, registro: RegistroProveedores, constructor: ConstructorInstruccion, timeout_s: float,
-                 palabra_clave: PalabraClave | None = None):
+                 palabra_clave: PalabraClave | None = None, rutinas: RepertorioRutinas | None = None):
         self._registro = registro
         self._constructor = constructor
         self._timeout = timeout_s
         self._clave = palabra_clave
+        self._rutinas = rutinas
 
     async def interpretar(self, *, proveedor: str, catalogo: list[ComandoCatalogo], id_vehiculo: int,
                           audio: Audio | None = None, texto: str | None = None) -> RespuestaInterpretacion:
         adaptador = self._registro.obtener(proveedor)
-        instruccion = self._constructor.construir(catalogo)
+        # Solo las rutinas cuyos comandos existen en el catálogo REAL de este vehículo
+        rutinas = self._rutinas.para(catalogo) if self._rutinas is not None else None
+        instruccion = self._constructor.construir(catalogo, rutinas)
         inicio = time.perf_counter()
         try:
             if audio is not None:
@@ -199,7 +203,7 @@ class InterpreteVoz:
             # Con Groq la transcripción verdadera es la de Whisper, no la que repite el chat
             propuesta = propuesta.model_copy(update={"transcripcion": resultado.transcripcion_stt[:500]})
 
-        validador = ValidadorPropuesta(catalogo, palabra_clave=self._clave)
+        validador = ValidadorPropuesta(catalogo, palabra_clave=self._clave, rutinas=rutinas)
         valido, codigo, motivo, duracion = validador.validar(propuesta)
         return RespuestaInterpretacion(valido=valido, transcripcion=propuesta.transcripcion, codigo=codigo,
                                        duracion_ms=duracion, motivo=motivo, orden=validador.orden_de(propuesta.transcripcion),

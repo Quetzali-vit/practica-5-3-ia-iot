@@ -194,10 +194,15 @@ class ValidadorPropuesta:
     """Valida la propuesta contra el catálogo real y el contrato, sin confiar en la IA."""
 
     def __init__(self, catalogo: list[ComandoCatalogo], guardia: GuardiaTexto | None = None,
-                 palabra_clave: PalabraClave | None = None):
+                 palabra_clave: PalabraClave | None = None, rutinas=None):
         self._nombres = {c.nombre for c in catalogo if c.activo}
         self._guardia = guardia or GuardiaTexto()
         self._clave = palabra_clave  # None = sin palabra de activación
+        # RepertorioRutinas ya filtrado para este catálogo (solo se usa `contiene`); None = sin rutinas
+        self._rutinas = rutinas
+
+    def _es_rutina(self, codigo: str) -> bool:
+        return self._rutinas is not None and self._rutinas.contiene(codigo)
 
     def orden_de(self, transcripcion: str) -> str | None:
         """Lo que se interpreta: lo dicho después de la palabra clave (o todo, si no se usa)."""
@@ -225,13 +230,15 @@ class ValidadorPropuesta:
             return False, None, "La IA marcó válido pero no propuso código", self._acotar(duracion)
         if not PATRON_CODIGO.fullmatch(propuesta.codigo):
             return False, None, "Código con formato no permitido", self._acotar(duracion)
-        if propuesta.codigo not in self._nombres:
+        rutina = self._es_rutina(propuesta.codigo)
+        if propuesta.codigo not in self._nombres and not rutina:
             return False, None, f"El código {propuesta.codigo} no está en el catálogo del vehículo", self._acotar(duracion)
         if not DURACION_MIN_MS <= duracion <= DURACION_MAX_MS:
             return False, None, f"Duración fuera de rango ({DURACION_MIN_MS}–{DURACION_MAX_MS} ms)", self._acotar(duracion)
         if self._guardia.manipulacion(propuesta.transcripcion):
             return False, None, "La frase intenta cambiar las reglas: no se propone movimiento", duracion
-        objeto = self._guardia.contradice(texto, propuesta.codigo)
+        # Las rutinas usan varios objetos a propósito (saludar mueve la pala): no aplica la coherencia
+        objeto = None if rutina else self._guardia.contradice(texto, propuesta.codigo)
         if objeto:
             return False, None, f"La IA propuso {propuesta.codigo} pero la orden habla de «{objeto}»", duracion
         if self._guardia.negada(texto):

@@ -9,6 +9,7 @@ import { AudioManager, ConvertidorWav, ErrorAudio, RevisorGrabacion } from "./au
 import { ClienteServicioVoz, ErrorIA, InterpreteLocal, SelectorInterprete } from "./ai-client.js";
 import { AdaptadorComandosRest, CommandController, ESTADOS, PalabraClave } from "./command-controller.js";
 import { EscuchaContinua, InterpreteDeEscucha } from "./escucha.js";
+import { RepertorioRutinas } from "./rutinas.js";
 import { Ui } from "./ui.js";
 
 class Preferencias {
@@ -49,6 +50,8 @@ class App {
   #relojVigencia = null;
   #escucha;
   #decisor = new InterpreteDeEscucha();
+  #local = new InterpreteLocal();
+  #rutinas = new RepertorioRutinas();
 
   constructor() {
     const prefs = Preferencias.leer();
@@ -58,7 +61,7 @@ class App {
     this.#ws = new WsClient({ onEstado: (e, d) => this.#alEstadoWs(e, d), onEvento: (e) => this.#alEventoWs(e) });
     this.#audio = new AudioManager({ onNivel: (onda) => this.#ui.onda(onda), onTiempo: (ms) => this.#ui.tiempo(ms) });
     this.#voz = new ClienteServicioVoz({ obtenerBase: () => this.#vozUrl, obtenerToken: () => this.#api.token });
-    this.#selector = new SelectorInterprete({ remoto: this.#voz, local: new InterpreteLocal() });
+    this.#selector = new SelectorInterprete({ remoto: this.#voz, local: this.#local });
     this.#escucha = new EscuchaContinua({
       onFrase: (texto) => this.#alOirFrase(texto),
       onIgnorada: (texto) => this.#ui.escuchaEstado(`Oído sin «${CONFIG.PALABRA_CLAVE}» (ignorado): «${texto}»`),
@@ -93,6 +96,7 @@ class App {
     this.#ui.vozUrl(this.#vozUrl);
     this.#ui.onda(new Float32Array(0));
     this.#pintar(this.#control.instantanea());
+    await this.#cargarRutinas();
 
     if (!EscuchaContinua.disponible()) {
       this.#ui.escuchaEstado("Este navegador no tiene reconocimiento continuo (usa Chrome o Edge)", "aviso");
@@ -171,6 +175,7 @@ class App {
       this.#catalogo = await this.#api.catalogo(id);
       this.#control.catalogo = this.#catalogo;
       this.#ui.catalogo(this.#catalogo, `· vehículo ${id} · GET /vehiculos/${id}/comandos`);
+      this.#mostrarRutinas();
       const detener = this.#catalogo.find((c) => c.nombre === CONFIG.COMANDO_DETENER);
       this.#ui.registro("info", `Catálogo real del vehículo ${id}: ${this.#catalogo.length} comandos · DETENER = ${detener?.codigo ?? "no existe"}`);
       this.#ws.conectar(id, this.#api.token);
@@ -178,6 +183,7 @@ class App {
       this.#catalogo = [];
       this.#control.catalogo = [];
       this.#ui.catalogo([]);
+      this.#mostrarRutinas();
       this.#ui.registro("error", `No se pudo leer el catálogo del vehículo ${id}: ${error.message}`);
     }
     this.#pintar(this.#control.instantanea());
@@ -197,6 +203,7 @@ class App {
     this.#catalogo = [];
     this.#control.catalogo = [];
     this.#ui.catalogo([]);
+    this.#mostrarRutinas();
     this.#ui.mostrarSesion(null);
     this.#ui.registro("info", "Sesión cerrada");
     this.#pintar(this.#control.instantanea());
@@ -302,8 +309,9 @@ class App {
     const latencias = `IA ${datos?.latencia_ms ?? "?"} ms · total ${total} ms · ${datos?.proveedor ?? this.#proveedor}${datos?.modelo ? ` (${datos.modelo})` : ""}`;
     if (r.ok) {
       const p = this.#control.propuesta;
-      this.#ui.etapa("propuesta", "espera",
-        `${nombreLegible(p.comando.nombre)} → código real ${p.comando.codigo} (${p.comando.nombre}) · ${p.tipo} · ${p.duracionMs} ms · ${latencias}`);
+      this.#ui.etapa("propuesta", "espera", p.rutina
+        ? `Rutina ${p.rutina.titulo} (${p.rutina.nombre}) → ${App.#pasosLegibles(p.rutina)} · ${p.duracionMs} ms + DETENER · ${latencias}`
+        : `${nombreLegible(p.comando.nombre)} → código real ${p.comando.codigo} (${p.comando.nombre}) · ${p.tipo} · ${p.duracionMs} ms · ${latencias}`);
       this.#ui.registro("info", `Latencia: ${latencias}`);
       this.#ui.enfocarConfirmar();
       this.#iniciarRelojVigencia();
@@ -354,6 +362,7 @@ class App {
     const propuesta = this.#control.propuesta;
     if (!propuesta) return;
     const real = this.#control.modo === "real";
+    if (propuesta.rutina) return this.#confirmarRutina(propuesta, real);
     this.#ui.etapa("propuesta", "ok", `Confirmada: ${propuesta.comando.nombre} (${propuesta.comando.codigo})`);
     this.#ui.etapa("http", "espera", real ? `POST /vehiculos/${this.#idVehiculo}/movimientos { codigo: ${propuesta.comando.codigo} }…` : "Modo local: no se envía");
     this.#ui.etapa("wss", real ? "espera" : "vacio", real ? "Esperando el evento…" : "No aplica en modo local");
@@ -371,6 +380,43 @@ class App {
     const d = r.datos ?? {};
     this.#ui.etapa("http", "ok", `HTTP ${r.status} · ${d.mensaje ?? "aceptado"} · ${d.comando ?? propuesta.comando.nombre} (${d.codigo ?? propuesta.comando.codigo}) · id_comando ${d.id_comando ?? "?"} · ${ms} ms`);
     this.#esperarWss({ codigo: propuesta.comando.codigo, idComando: d.id_comando, timestamp: d.timestamp, t0: performance.now() });
+  }
+
+  /** Una confirmación, varios pasos: el progreso sale en el registro y en la etapa HTTP. */
+  async #confirmarRutina(propuesta, real) {
+    const { rutina } = propuesta;
+    this.#ui.etapa("propuesta", "ok", `Confirmada la rutina ${rutina.titulo}: ${rutina.pasos.length} pasos (di «${CONFIG.PALABRA_CLAVE}, alto» para cortarla)`);
+    this.#ui.etapa("http", "espera", real ? `POST /vehiculos/${this.#idVehiculo}/movimientos × ${rutina.pasos.length} pasos…` : "Modo local: no se envía");
+    this.#ui.etapa("wss", real ? "espera" : "vacio", real ? "Un evento por paso (ver registro)" : "No aplica en modo local");
+    const t0 = performance.now();
+    const r = await this.#control.confirmar(propuesta.id);
+    const ms = Math.round(performance.now() - t0);
+    const hechos = r.pasos?.length ?? 0;
+    if (!r.ok) {
+      const estado = r.motivo === "detenida" || r.motivo === "superado" ? "rechazo" : "error";
+      this.#ui.etapa("http", estado, `Rutina cortada en ${hechos}/${rutina.pasos.length} pasos: ${r.error?.message ?? r.motivo}`);
+      if (real) this.#ui.etapa("wss", "vacio", "Rutina cortada");
+      return;
+    }
+    this.#ui.etapa("http", "ok", `${real ? "Rutina enviada" : "Rutina simulada (nada salió a la red)"}: ${hechos} pasos + DETENER · ${ms} ms`);
+    if (real) this.#ui.etapa("wss", "ok", "Eventos de cada paso en el registro");
+  }
+
+  static #pasosLegibles(rutina) {
+    return rutina.pasos.map((p) => `${nombreLegible(p.comando)} ${p.ms}`).join(" → ");
+  }
+
+  async #cargarRutinas() {
+    this.#rutinas = await RepertorioRutinas.cargar({ alAviso: (t) => this.#ui.registro("aviso", t) });
+    this.#control.rutinas = this.#rutinas;
+    this.#local.rutinas = this.#rutinas;
+    this.#mostrarRutinas();
+  }
+
+  /** Solo las rutinas que el catálogo real permite (sin catálogo se listan todas como referencia). */
+  #mostrarRutinas() {
+    const disponibles = this.#catalogo.length ? this.#rutinas.para(this.#catalogo).lista : [];
+    this.#ui.rutinas(this.#rutinas.lista, new Set(disponibles.map((r) => r.nombre)), this.#catalogo.length > 0);
   }
 
   #esperarWss(pendiente) {

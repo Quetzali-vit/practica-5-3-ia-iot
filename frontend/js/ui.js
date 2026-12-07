@@ -134,9 +134,10 @@ export class Ui {
 
     const conPropuesta = s.estado === ESTADOS.PROPUESTA && s.propuesta;
     $("#caja-confirmar").hidden = !conPropuesta;
-    $("#btn-confirmar").textContent = conPropuesta
-      ? `Confirmar ${nombreLegible(s.propuesta.comando.nombre)} (${s.propuesta.comando.codigo})${s.modo === "local" ? " · simulado" : ""}`
-      : "Confirmar";
+    const simulado = s.modo === "local" ? " · simulado" : "";
+    $("#btn-confirmar").textContent = !conPropuesta ? "Confirmar"
+      : s.propuesta.rutina ? `Confirmar rutina ${s.propuesta.rutina.titulo} (${s.propuesta.rutina.pasos.length} pasos)${simulado}`
+        : `Confirmar ${nombreLegible(s.propuesta.comando.nombre)} (${s.propuesta.comando.codigo})${simulado}`;
     $("#grabacion-estado").textContent = s.estado === ESTADOS.GRABANDO ? "● Grabando (máx. 8 s)"
       : c.escucha ? `Escucha continua: di «${CONFIG.PALABRA_CLAVE || "…"}, …»` : "Micrófono apagado";
   }
@@ -213,6 +214,39 @@ export class Ui {
         fila.append(celda);
       }
       if (c.activo === false) fila.classList.add("text-decoration-line-through");
+      return fila;
+    }));
+  }
+
+  /**
+   * Tabla de rutinas. Con catálogo, las que el vehículo no puede hacer salen tachadas.
+   * @param {{nombre: string, titulo: string, frases: string[], pasos: {comando: string, ms: number}[], duracionMs: number}[]} lista
+   */
+  rutinas(lista, disponibles = new Set(), conCatalogo = false) {
+    const cuerpo = $("#rutinas");
+    $("#rutinas-origen").textContent = !lista.length ? ""
+      : conCatalogo ? `· ${disponibles.size} de ${lista.length} posibles con este catálogo` : `· ${lista.length} (falta el catálogo para saber cuáles aplican)`;
+    if (!lista.length) {
+      const fila = document.createElement("tr");
+      const celda = document.createElement("td");
+      celda.colSpan = 4;
+      celda.className = "text-secondary";
+      celda.textContent = "No se cargaron rutinas.";
+      fila.append(celda);
+      cuerpo.replaceChildren(fila);
+      return;
+    }
+    cuerpo.replaceChildren(...lista.map((r) => {
+      const fila = document.createElement("tr");
+      const frase = r.frases[0] ? (CONFIG.PALABRA_CLAVE ? `«${CONFIG.PALABRA_CLAVE}, ${r.frases[0]}»` : `«${r.frases[0]}»`) : "—";
+      const pasos = r.pasos.map((p) => nombreLegible(p.comando)).join(" → ");
+      for (const texto of [r.titulo, frase, `${r.pasos.length}: ${pasos}`, `${(r.duracionMs / 1000).toFixed(1)} s`]) {
+        const celda = document.createElement("td");
+        celda.textContent = texto;
+        fila.append(celda);
+      }
+      fila.title = r.descripcion || r.nombre;
+      if (conCatalogo && !disponibles.has(r.nombre)) fila.classList.add("text-decoration-line-through");
       return fila;
     }));
   }
