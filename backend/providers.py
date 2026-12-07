@@ -37,6 +37,13 @@ class ProveedorNoConfigurado(ErrorProveedor):
     status = 503
 
 
+class AccesoDenegado(ErrorProveedor):
+    """El proveedor rechaza la clave (inválida, revocada o proyecto sin nivel gratuito)."""
+
+    tipo = "proveedor"
+    status = 503
+
+
 class TiempoAgotado(ErrorProveedor):
     tipo = "timeout"
     status = 504
@@ -172,6 +179,9 @@ class ProveedorGemini(ProveedorIA):
         except errors.APIError as error:
             if getattr(error, "code", None) == 429:
                 raise CuotaAgotada("Cuota gratuita de Gemini agotada. Espera o cambia de proveedor; no se activan pagos.") from error
+            if getattr(error, "code", None) in (401, 403):
+                raise AccesoDenegado("Gemini rechazó la clave o el proyecto no tiene nivel gratuito. "
+                                     "Usa Groq o crea la clave en otro proyecto; no se activan pagos.") from error
             raise ErrorProveedor(f"Gemini respondió un error ({getattr(error, 'code', '?')})") from error
         except Exception as error:  # red, timeout del SDK
             if "timeout" in type(error).__name__.lower() or "timed out" in str(error).lower():
@@ -227,6 +237,8 @@ class ProveedorGroq(ProveedorIA):
             raise CuotaAgotada("Cuota gratuita de Groq agotada. Espera o cambia de proveedor; no se activan pagos.") from error
         except groq.APITimeoutError as error:
             raise TiempoAgotado("Groq no respondió a tiempo") from error
+        except (groq.AuthenticationError, groq.PermissionDeniedError) as error:
+            raise AccesoDenegado("Groq rechazó la clave. Revisa GROQ_API_KEY en backend/.env.") from error
         except groq.APIStatusError as error:
             raise ErrorProveedor(f"Groq respondió un error ({error.status_code})") from error
         except groq.APIConnectionError as error:

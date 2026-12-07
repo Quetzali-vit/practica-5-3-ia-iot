@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from main import Configuracion, crear_app  # noqa: E402
 from providers import (  # noqa: E402
-    ConstructorInstruccion, CuotaAgotada, ProveedorGroq, ProveedorIA, RegistroProveedores, ResultadoProveedor, TiempoAgotado,
+    AccesoDenegado, ConstructorInstruccion, CuotaAgotada, ProveedorGemini, ProveedorGroq, ProveedorIA, RegistroProveedores, ResultadoProveedor, TiempoAgotado,
 )
 from schemas import ComandoCatalogo, GuardiaTexto, PropuestaIA, ValidadorPropuesta  # noqa: E402
 from servicios import ErrorServicioVoz, InterpreteVoz, LimitadorPeticiones, ValidadorAudio  # noqa: E402
@@ -284,6 +284,11 @@ class TestEndpoint:
         r = pedir(cliente, {"texto": "avanza"})
         assert r.status_code == 429 and r.json()["tipo"] == "cuota"
 
+    def test_clave_rechazada_por_el_proveedor(self, cliente):
+        ProveedorFalso.respuesta = AccesoDenegado("Gemini rechazó la clave")
+        r = pedir(cliente, {"texto": "avanza"})
+        assert r.status_code == 503 and r.json()["tipo"] == "proveedor"
+
     def test_timeout_de_la_ia(self, cliente):
         ProveedorFalso.respuesta = "lento"
         r = pedir(cliente, {"texto": "avanza"})
@@ -320,3 +325,25 @@ class TestEndpoint:
     def test_cuerpo_demasiado_grande(self, cliente):
         r = pedir(cliente, archivos={"audio": ("v.webm", b"0" * (3 * 1024 * 1024), "audio/webm")})
         assert r.status_code == 413
+
+
+class ClienteGeminiQueFalla:
+    """Imita genai.Client: models.generate_content lanza el APIError indicado."""
+
+    def __init__(self, codigo):
+        self.models = self
+        self._codigo = codigo
+
+    def generate_content(self, **_):
+        from google.genai import errors
+
+        raise errors.APIError(self._codigo, {"error": {"code": self._codigo, "message": "x", "status": "X"}})
+
+
+@pytest.mark.parametrize("codigo, esperado", [(403, AccesoDenegado), (401, AccesoDenegado), (429, CuotaAgotada)])
+def test_gemini_traduce_errores_del_sdk(codigo, esperado):
+    gemini = ProveedorGemini("clave-falsa", "gemini-2.5-flash", 5)
+    gemini._cliente = ClienteGeminiQueFalla(codigo)
+    with pytest.raises(esperado) as info:
+        gemini.interpretar_texto("avanza", "instruccion")
+    assert "no se activan pagos" in info.value.mensaje
