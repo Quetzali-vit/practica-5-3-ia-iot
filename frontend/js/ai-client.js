@@ -135,6 +135,7 @@ export class InterpreteLocal {
     if (!normalizar(transcripcion)) return responder({ valido: false, codigo: null, motivo: "Texto vacío" });
     const { orden: norma, motivo } = this.#clave.separar(transcripcion);
     if (norma === null) return responder({ valido: false, codigo: null, motivo });
+    if (GuardiaTexto.manipulacion(transcripcion)) return responder({ valido: false, codigo: null, motivo: "La frase intenta cambiar las reglas" });
     if (GuardiaTexto.negada(norma)) return responder({ valido: false, codigo: null, motivo: "La frase tiene una negación" });
     if (GuardiaTexto.multiple(norma)) return responder({ valido: false, codigo: null, motivo: "La frase tiene varias órdenes" });
 

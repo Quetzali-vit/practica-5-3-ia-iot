@@ -40,7 +40,7 @@ class Configuracion:
     gemini_model: str = "gemini-2.5-flash"
     groq_api_key: str = ""
     groq_stt_model: str = "whisper-large-v3-turbo"
-    groq_chat_model: str = "llama-3.3-70b-versatile"
+    groq_chat_model: str = "openai/gpt-oss-120b"
     max_audio_bytes: int = 2 * 1024 * 1024
     max_audio_ms: int = 8000
     ia_timeout_s: float = 20

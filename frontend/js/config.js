@@ -23,10 +23,10 @@ export const CONFIG = Object.freeze({
 
   PROVEEDORES: Object.freeze([
     { valor: "gemini", etiqueta: "Gemini (audio directo)", audio: true },
-    { valor: "groq", etiqueta: "Groq (Whisper + chat)", audio: true },
+    { valor: "groq", etiqueta: "Groq (Whisper + chat) · recomendado", audio: true },
     { valor: "local", etiqueta: "Reglas locales · sin IA (solo texto de prueba)", audio: false },
   ]),
-  PROVEEDOR_POR_DEFECTO: "gemini",
+  PROVEEDOR_POR_DEFECTO: "groq",  // Gemini queda como opción (su nivel gratuito no está disponible en todos los proyectos)
 
   // Audio
   GRABACION_MAX_MS: 8000,
