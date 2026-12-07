@@ -66,6 +66,23 @@ def normalizar(texto: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9ñ ]", " ", sin_acentos).split())
 
 
+class FrasesDetener:
+    """Frases que significan DETENER; valen aunque lleven "no" («no te muevas»).
+
+    «para» solo cuenta sola («carrito, para»): «para adelante» es avanzar. Misma regla que
+    el navegador (command-controller.js FrasesDetener).
+    """
+
+    PATRON = re.compile(
+        r"^(alto|detente|deten|detenete|parate|frena|frenate|stop|quieto|quieta|quedate quiet[oa]|quedate ahi|"
+        r"quedate asi|no te muevas|ya no te muevas|espera|esperate|basta|ya basta|suficiente)\b"
+        r"|^(ya )?para( ya| ahi| ahora| todo)?$")
+
+    @classmethod
+    def es(cls, orden: str) -> bool:
+        return cls.PATRON.search(normalizar(orden)) is not None
+
+
 class GuardiaTexto:
     """Reglas que no dependen del modelo: negación y varias órdenes en una frase.
 
@@ -241,9 +258,10 @@ class ValidadorPropuesta:
         objeto = None if rutina else self._guardia.contradice(texto, propuesta.codigo)
         if objeto:
             return False, None, f"La IA propuso {propuesta.codigo} pero la orden habla de «{objeto}»", duracion
-        if self._guardia.negada(texto):
+        es_detener = propuesta.codigo == "DETENER"  # parar siempre vale («no te muevas»)
+        if not es_detener and self._guardia.negada(texto):
             return False, None, "La frase tiene una negación: no se propone movimiento", duracion
-        if self._guardia.multiple(texto):
+        if not es_detener and self._guardia.multiple(texto):
             return False, None, "La frase tiene varias órdenes: di una sola", duracion
         return True, propuesta.codigo, None, duracion
 

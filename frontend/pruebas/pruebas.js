@@ -1,7 +1,7 @@
 // Pruebas unitarias del frontend (sin micrófono, sin red, sin hardware).
 // Abre pruebas/pruebas.html con un servidor local.
 import { CONFIG, tipoDeComando } from "../js/config.js";
-import { CommandController, ESTADOS, GuardiaTexto, PalabraClave, ValidadorPropuesta } from "../js/command-controller.js";
+import { CommandController, ESTADOS, FrasesDetener, GuardiaTexto, PalabraClave, ValidadorPropuesta } from "../js/command-controller.js";
 import { ClienteServicioVoz, ErrorIA, InterpreteLocal, SelectorInterprete } from "../js/ai-client.js";
 import { ErrorApi } from "../js/api-client.js";
 import { ConvertidorWav, ErrorAudio, Grabacion, RevisorGrabacion } from "../js/audio-manager.js";
@@ -548,7 +548,7 @@ await prueba("solo se ofrecen las rutinas cuyos comandos existen en el catálogo
   igual(false, disponibles.contiene("RUTINA_BAILAR"), "bailar usa la cabina");
   igual(true, disponibles.contiene("RUTINA_CUADRADO"));
   const inactivo = CATALOGO.map((c) => (c.nombre === "SONIDO" ? { ...c, activo: false } : c));
-  igual(false, repertorio.para(inactivo).contiene("RUTINA_SALUDAR"), "comando inactivo");
+  igual(false, repertorio.para(inactivo).contiene("RUTINA_FIESTA"), "comando inactivo (la fiesta toca el claxon)");
 });
 
 await prueba("frases: baila, salúdame, dime hola, haz un cuadrado → su rutina", () => {
@@ -686,6 +686,40 @@ await prueba("rutina: pantalla oculta o WSS perdido a mitad → DETENER y desarm
     igual("GIRAR_IZQUIERDA,GIRAR_DERECHA,DETENER", enviados.join(), evento);
     verdad(!c.habilitado, `${evento}: desarmado`);
   }
+});
+
+// ============================================================ frases que pidió la usuaria (07/12/2026)
+await prueba("detener: «para» sola, «quédate quieto», «no te muevas»… pero «para adelante» NO", () => {
+  for (const t of ["para", "Para.", "ya para", "alto", "quédate quieto", "no te muevas", "espera", "basta"]) verdad(FrasesDetener.es(t), t);
+  for (const t of ["para adelante", "para atrás", "sube la pala para arriba", "paraguas"]) verdad(!FrasesDetener.es(t), t);
+});
+
+await prueba("escucha: «carrito, para adelante» se interpreta (no detiene); «carrito, no te muevas» detiene", () => {
+  const d = new InterpreteDeEscucha(new PalabraClave("carrito"));
+  igual("interpretar", d.decidir("carrito, para adelante", "LISTO").accion);
+  igual("detener", d.decidir("carrito, no te muevas", "LISTO").accion);
+  igual("detener", d.decidir("carrito quédate quieto", "PROPUESTA").accion);
+  igual("detener", d.decidir("Carrito, para.", "LISTO").accion);
+});
+
+await prueba("intérprete local: para adelante, ven, prende, apaga sonido, luz, quieto, hola", async () => {
+  const conRutinas = new InterpreteLocal(new PalabraClave("carrito"), repertorio);
+  const casos = [["carrito para adelante", "AVANZAR"], ["carrito ven", "AVANZAR"], ["carrito vente", "AVANZAR"],
+    ["carrito prende", "ENCENDER_APAGAR"], ["carrito apágate", "ENCENDER_APAGAR"], ["carrito apaga sonido", "SONIDO"],
+    ["carrito prende la luz", "LUZ"], ["carrito quédate quieto", "DETENER"], ["carrito no te muevas", "DETENER"],
+    ["carrito hola", "RUTINA_SALUDAR"], ["carrito, para atrás", "RETROCEDER"]];
+  const v = new ValidadorPropuesta(CATALOGO, new PalabraClave("carrito"), repertorio.para(CATALOGO));
+  for (const [frase, codigo] of casos) {
+    const r = await conRutinas.interpretar({ texto: frase, catalogo: CATALOGO });
+    igual(codigo, r.codigo, frase);
+    igual(true, v.validar(r).ok, `${frase} pasa el validador`);
+  }
+  igual(null, (await conRutinas.interpretar({ texto: "carrito no avances", catalogo: CATALOGO })).codigo, "no avances");
+});
+
+await prueba("saludar: solo mueve la cabina (derecha y de regreso)", () => {
+  const r = repertorio.buscar("RUTINA_SALUDAR");
+  igual("CABINA_DERECHA,CABINA_IZQUIERDA", r.pasos.map((p) => p.comando ?? p[0]).join());
 });
 
 // ============================================================ pintado

@@ -28,6 +28,19 @@ export function normalizar(texto) {
     .trim();
 }
 
+/**
+ * Frases que significan DETENER. Se atienden sin IA y siempre valen, aunque lleven "no"
+ * («no te muevas»). «para» solo cuenta sola («carrito, para»): «para adelante» es avanzar.
+ * Misma regla que el backend (schemas.FrasesDetener).
+ */
+export class FrasesDetener {
+  static PATRON = /^(alto|detente|deten|detenete|parate|frena|frenate|stop|quieto|quieta|quedate quiet[oa]|quedate ahi|quedate asi|no te muevas|ya no te muevas|espera|esperate|basta|ya basta|suficiente)\b|^(ya )?para( ya| ahi| ahora| todo)?$/;
+
+  static es(orden) {
+    return FrasesDetener.PATRON.test(normalizar(orden));
+  }
+}
+
 /** Negación y varias órdenes en una frase (independiente del modelo). Misma regla que el backend. */
 export class GuardiaTexto {
   static NEGACIONES = new Set(["no", "nunca", "jamas", "tampoco", "ni"]);
@@ -177,8 +190,9 @@ export class ValidadorPropuesta {
     // Las rutinas usan varios objetos a propósito (saludar mueve la pala): no aplica la coherencia
     const objeto = rutina ? null : GuardiaTexto.contradice(orden, codigo);
     if (objeto) return rechazo(`La IA propuso ${codigo} pero la orden habla de «${objeto}»`, transcripcion);
-    if (GuardiaTexto.negada(orden)) return rechazo("La orden tiene una negación", transcripcion);
-    if (GuardiaTexto.multiple(orden)) return rechazo("Pide varias acciones a la vez: di una sola", transcripcion);
+    const esDetener = comando?.nombre === CONFIG.COMANDO_DETENER;  // parar siempre vale («no te muevas»)
+    if (!esDetener && GuardiaTexto.negada(orden)) return rechazo("La orden tiene una negación", transcripcion);
+    if (!esDetener && GuardiaTexto.multiple(orden)) return rechazo("Pide varias acciones a la vez: di una sola", transcripcion);
     if (rutina) return { ok: true, motivo: "", comando: null, rutina, duracionMs: rutina.duracionMs, transcripcion, orden };
     return { ok: true, motivo: "", comando: { codigo: comando.codigo, nombre: comando.nombre }, rutina: null, duracionMs: duracion, transcripcion, orden };
   }
@@ -220,7 +234,7 @@ export class CommandController {
   #ahora;
   #estado = ESTADOS.DESARMADO;
   #modo = "local";
-  #motivo = "Inicia desarmado: habilítalo para usar la voz";
+  #motivo = "Se prende solo al iniciar sesión";
   #propuesta = null;
   #secuencia = 0;
   #ultimoStop = 0;
@@ -369,7 +383,7 @@ export class CommandController {
   falla(motivo) {
     this.#invalidarPropuesta();
     this.#cambiar(ESTADOS.ERROR, motivo);
-    this.#onRegistro("error", `${motivo} · desarmado (vuelve a habilitar a mano)`);
+    this.#onRegistro("error", `${motivo} · desarmado`);
   }
 
   // ------------------------------------------------------------------ confirmar y enviar

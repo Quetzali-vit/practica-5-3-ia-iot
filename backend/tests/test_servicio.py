@@ -474,7 +474,7 @@ class TestRutinas:
         disponibles = REPERTORIO.para(sin_cabina)
         assert not disponibles.contiene("RUTINA_BAILAR") and disponibles.contiene("RUTINA_CUADRADO")
         inactivo = [c.model_copy(update={"activo": c.nombre != "SONIDO"}) for c in CATALOGO]
-        assert not REPERTORIO.para(inactivo).contiene("RUTINA_SALUDAR")
+        assert not REPERTORIO.para(inactivo).contiene("RUTINA_FIESTA")  # la fiesta toca el claxon
 
     @pytest.mark.parametrize("frase, codigo", [
         ("carrito, haz un cuadrado", "RUTINA_CUADRADO"), ("carrito baila", "RUTINA_BAILAR"),
@@ -520,3 +520,49 @@ class TestRutinas:
                                                "codigo": "RUTINA_CUADRADO", "duracion_ms": 700})
         cuerpo = pedir(cliente, {"texto": "carrito, haz un cuadrado"}).json()
         assert cuerpo["valido"] and cuerpo["codigo"] == "RUTINA_CUADRADO" and cuerpo["orden"] == "haz un cuadrado"
+
+
+# ============================================================ frases que pidió la usuaria (07/12/2026)
+class TestFrasesDeLaUsuaria:
+    from schemas import FrasesDetener as _F
+    v = ValidadorPropuesta(CATALOGO, palabra_clave=CLAVE, rutinas=REPERTORIO.para(CATALOGO))
+
+    @pytest.mark.parametrize("orden, es", [
+        ("para", True), ("Para.", True), ("ya para", True), ("alto", True), ("quédate quieto", True),
+        ("no te muevas", True), ("espera", True), ("basta", True), ("detente ya", True),
+        ("para adelante", False), ("para atrás", False), ("sube la pala para arriba", False), ("paraguas", False),
+    ])
+    def test_frases_para_detener(self, orden, es):
+        assert self._F.es(orden) is es
+
+    @pytest.mark.parametrize("frase", ["carrito, no te muevas", "carrito quédate quieto", "carrito ya no te muevas"])
+    def test_detener_vale_aunque_diga_no(self, frase):
+        ok, codigo, motivo, _ = self.v.validar(propuesta(transcripcion=frase, codigo="DETENER"))
+        assert ok and codigo == "DETENER", motivo
+
+    def test_no_avances_sigue_siendo_negacion(self):
+        ok, _, _, _ = self.v.validar(propuesta(transcripcion="carrito no avances", codigo="AVANZAR"))
+        assert not ok
+
+    @pytest.mark.parametrize("frase, codigo", [
+        ("carrito para adelante", "AVANZAR"), ("carrito ven", "AVANZAR"), ("carrito prende", "ENCENDER_APAGAR"),
+        ("carrito apaga el sonido", "SONIDO"), ("carrito prende la luz", "LUZ"), ("carrito hola", "RUTINA_SALUDAR"),
+    ])
+    def test_propuestas_correctas_se_aceptan(self, frase, codigo):
+        ok, c, motivo, _ = self.v.validar(propuesta(transcripcion=frase, codigo=codigo))
+        assert ok and c == codigo, motivo
+
+    def test_prende_la_luz_no_puede_ser_encender(self):
+        ok, _, _, _ = self.v.validar(propuesta(transcripcion="carrito prende la luz", codigo="ENCENDER_APAGAR"))
+        assert not ok
+
+    def test_instruccion_tiene_los_sinonimos(self):
+        texto = ConstructorInstruccion(CLAVE).construir(CATALOGO, REPERTORIO.para(CATALOGO))
+        for pista in ("para adelante", "ven", "no te muevas", "apaga el sonido=SONIDO", "SIN decir qué", "hola"):
+            assert pista in texto, pista
+
+    def test_saludar_solo_mueve_la_cabina(self):
+        saludar = REPERTORIO.buscar("RUTINA_SALUDAR") if hasattr(REPERTORIO, "buscar") else None
+        saludar = saludar or next(r for r in REPERTORIO.lista if r.nombre == "RUTINA_SALUDAR")
+        assert [p[0] if isinstance(p, (list, tuple)) else p.comando for p in saludar.pasos] == ["CABINA_DERECHA", "CABINA_IZQUIERDA"]
+        assert "hola" in saludar.frases

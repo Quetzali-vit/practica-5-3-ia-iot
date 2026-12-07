@@ -13,9 +13,9 @@
     {
       "nombre": "RUTINA_SALUDAR",
       "titulo": "Saludar",
-      "descripcion": "Toca el claxon y saluda subiendo y bajando la pala",
-      "frases": ["salúdame", "saluda", "dime hola", "di hola"],
-      "pasos": [["SONIDO", 300], ["SUBIR_BRAZO", 600], ["BAJAR_BRAZO", 400], ["SUBIR_BRAZO", 400], ["BAJAR_BRAZO", 600]]
+      "descripcion": "Saluda moviendo solo la cabina: hacia un lado y de regreso",
+      "frases": ["hola", "salúdame", "saluda", "dime hola", "di hola", "qué onda", "buenos días", "buenas tardes", "buenas noches"],
+      "pasos": [["CABINA_DERECHA", 500], ["CABINA_IZQUIERDA", 500]]
     },
     {
       "nombre": "RUTINA_CUADRADO",

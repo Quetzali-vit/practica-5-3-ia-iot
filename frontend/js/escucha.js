@@ -8,7 +8,7 @@
 // InterpreteDeEscucha (abajo) y la App la ejecuta con el mismo flujo de siempre
 // (propuesta → confirmación → una sola orden).
 
-import { PalabraClave, normalizar } from "./command-controller.js";
+import { FrasesDetener, PalabraClave, normalizar } from "./command-controller.js";
 
 export class EscuchaContinua {
   static ERRORES_FATALES = new Set(["not-allowed", "service-not-allowed", "audio-capture", "language-not-supported"]);
@@ -139,12 +139,13 @@ export class EscuchaContinua {
 
 /**
  * Decide qué significa una frase con la palabra clave según el estado del control:
- * - «carrito alto / detente / para / frena / stop / quieto» → DETENER directo (sin IA, siempre).
+ * - «carrito alto / para / quédate quieto / no te muevas / espera…» → DETENER directo (sin IA, siempre).
+ *   («carrito, para adelante» NO es detener: «para» solo cuenta sola).
  * - con propuesta pendiente: «carrito confirma / sí / dale» → confirmar; «carrito cancela / no» → cancelar.
  * - en LISTO: cualquier otra orden → se manda a interpretar (solo «carrito + orden», no lo platicado antes).
  */
 export class InterpreteDeEscucha {
-  static DETENER = /^(alto|detente|deten|detenete|para|parate|frena|frenate|stop|quieto|quieta)\b/;
+  static DETENER = FrasesDetener.PATRON;
   static CONFIRMAR = /^(confirma|confirmo|confirmar|confirmado|si|dale|hazlo|adelante con eso|ok|okey|okay)\b/;
   static CANCELAR = /^(cancela|cancelar|cancelado|no|olvidalo|mejor no)\b/;
 

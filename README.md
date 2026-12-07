@@ -126,9 +126,10 @@ Interruptor **Escucha continua** (Chrome, Edge, Safari; Firefox no tiene reconoc
 2. «carrito + orden» → a la IA se envía **solo** «carrito + orden», nunca lo platicado antes → propuesta.
 3. «**carrito confirma**» (o «sí», «dale») confirma; «**carrito cancela**» (o «no») cancela. Con una propuesta
    pendiente no se acepta otra orden.
-4. «**carrito alto**» / «detente» / «para» / «frena» → **DETENER directo, sin IA**, en cualquier estado.
-5. Si el navegador corta la escucha por silencio, se reanuda sola; se apaga al ocultar la página, al cerrar sesión o si
-   se niega el micrófono. Después de DETENER queda desarmado: se vuelve a habilitar con el interruptor (a mano).
+4. «**carrito alto**» / «para» (sola) / «detente» / «frena» / «quédate quieto» / «no te muevas» / «espera» / «basta»
+   → **DETENER directo, sin IA**, en cualquier estado. «carrito, **para adelante**» NO es detener: es avanzar.
+5. Si el navegador corta la escucha por silencio, se reanuda sola; se pausa al ocultar la página y vuelve al regresar.
+   Se apaga al cerrar sesión, si se niega el micrófono o si la persona la apaga.
 6. Privacidad: en Chrome el reconocimiento continuo lo hace el servicio de voz de Google (aviso en pantalla).
 
 ## Catálogo real y frases (vehículo 1, leído el 06/12/2026)
@@ -179,7 +180,7 @@ Cómo se mantiene seguro:
 | Rutina | Di «carrito, …» | Pasos | Duración |
 |---|---|---|---|
 | Bailar | baila · ponte a bailar · échate un baile | giro izq/der ×2, cabina izq/der, brazo arriba/abajo | 3.8 s |
-| Saludar | salúdame · saluda · dime hola · di hola | sonido, brazo arriba/abajo ×2 | 2.3 s |
+| Saludar | hola · salúdame · saluda · dime hola · buenos días | solo la cabina: derecha y de regreso | 1.0 s |
 | Hacer un cuadrado | haz un cuadrado · dibuja un cuadrado | 4 × (avanzar 1 s, girar a la derecha 0.7 s) | 6.8 s |
 | Hacer un triángulo | haz un triángulo | 3 × (avanzar 1 s, girar a la derecha 0.93 s) | 5.8 s |
 | Vuelta completa | da una vuelta · gira en círculo | 4 × girar a la derecha 0.7 s | 2.8 s |
@@ -200,8 +201,13 @@ Notas:
 
 ## Estados y seguridad
 
-- **DESARMADO** (inicio) → habilitación explícita → **LISTO** → **GRABANDO** → **INTERPRETANDO** →
+- **DESARMADO** (antes de iniciar sesión) → **LISTO** → **GRABANDO** → **INTERPRETANDO** →
   **PROPUESTA** → (Confirmar) → **CONFIRMADO** (envío + pulso) → LISTO. Cualquier fallo → **ERROR** (desarmado).
+- **Siempre encendido (decisión de la autora, 07/12/2026):** el control por voz y la escucha continua se prenden solos
+  al iniciar sesión y se vuelven a prender después de DETENER, de un cambio de carrito o de modo, al regresar a la
+  pestaña, al reabrirse el WSS o 1.5 s después de un fallo de la IA. Solo quedan apagados si la persona apaga el
+  interruptor (se recuerda en el navegador). Volver a prender **nunca** reenvía una orden ni confirma nada: cada
+  movimiento sigue necesitando su confirmación. Esto se aparta a propósito de «iniciar desarmado» del enunciado.
 - **Modo local** (predeterminado): todo el flujo, pero confirmar **no** llama a la API. **Modo real**:
   exige sesión, catálogo y WSS en línea.
 - Cada propuesta lleva número y **caduca a los 15 s**. Confirmar envía **una** orden; la misma propuesta

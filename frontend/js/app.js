@@ -52,11 +52,18 @@ class App {
   #decisor = new InterpreteDeEscucha();
   #local = new InterpreteLocal();
   #rutinas = new RepertorioRutinas();
+  // Lo pidió la usuaria: el control por voz se prende solo al iniciar sesión y no se apaga
+  // hasta que ella lo apague con el interruptor (ver #mantenerEncendido)
+  #quiereVoz = true;
+  #quiereEscucha = true;
+  #reencendido = null;
 
   constructor() {
     const prefs = Preferencias.leer();
     this.#proveedor = CONFIG.PROVEEDORES.some((p) => p.valor === prefs.proveedor) ? prefs.proveedor : CONFIG.PROVEEDOR_POR_DEFECTO;
     this.#vozUrl = prefs.vozUrl || CONFIG.VOZ_URL_POR_DEFECTO;
+    this.#quiereVoz = prefs.vozEncendida !== false;
+    this.#quiereEscucha = prefs.escucha !== false;
 
     this.#ws = new WsClient({ onEstado: (e, d) => this.#alEstadoWs(e, d), onEvento: (e) => this.#alEventoWs(e) });
     this.#audio = new AudioManager({ onNivel: (onda) => this.#ui.onda(onda), onTiempo: (ms) => this.#ui.tiempo(ms) });
@@ -80,7 +87,11 @@ class App {
       salir: () => this.#salir(),
       vehiculo: (id) => this.#cargarVehiculo(id),
       proveedor: (p) => this.#cambiarProveedor(p),
-      modo: (m) => this.#control.cambiarModo(m),
+      modo: (m) => {
+        this.#control.cambiarModo(m);
+        Preferencias.guardar({ modo: m });
+        this.#mantenerEncendido();
+      },
       habilitar: (on) => this.#habilitar(on),
       escucha: (on) => this.#alternarEscucha(on),
       grabar: () => this.#grabar(),
@@ -95,6 +106,7 @@ class App {
     this.#ui.llenarProveedores(CONFIG.PROVEEDORES, this.#proveedor);
     this.#ui.vozUrl(this.#vozUrl);
     this.#ui.onda(new Float32Array(0));
+    if (["local", "real"].includes(Preferencias.leer().modo)) this.#control.cambiarModo(Preferencias.leer().modo);
     this.#pintar(this.#control.instantanea());
     await this.#cargarRutinas();
 
@@ -111,6 +123,7 @@ class App {
 
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) this.#alOcultar();
+      else this.#mantenerEncendido();
     });
     window.addEventListener("pagehide", () => this.#alOcultar());
 
@@ -179,6 +192,7 @@ class App {
       const detener = this.#catalogo.find((c) => c.nombre === CONFIG.COMANDO_DETENER);
       this.#ui.registro("info", `Catálogo real del vehículo ${id}: ${this.#catalogo.length} comandos · DETENER = ${detener?.codigo ?? "no existe"}`);
       this.#ws.conectar(id, this.#api.token);
+      this.#mantenerEncendido();
     } catch (error) {
       this.#catalogo = [];
       this.#control.catalogo = [];
@@ -211,6 +225,8 @@ class App {
 
   // ================================================================== voz
   #habilitar(encender) {
+    this.#quiereVoz = encender;
+    Preferencias.guardar({ vozEncendida: encender });
     if (encender) {
       const r = this.#control.habilitar({ sesion: this.#api.conSesion, wss: this.#ws.enLinea });
       if (!r.ok) this.#pintar(this.#control.instantanea());
@@ -448,7 +464,10 @@ class App {
     this.#ui.indicador("wss", tipo, texto);
     const antes = this.#wssEnLinea;
     this.#wssEnLinea = estado === "en_linea";
-    if (estado === "en_linea" && !antes) this.#ui.registro("wss", `WSS abierto: /ws/vehiculos/${this.#idVehiculo}`);
+    if (estado === "en_linea" && !antes) {
+      this.#ui.registro("wss", `WSS abierto: /ws/vehiculos/${this.#idVehiculo}`);
+      this.#mantenerEncendido();
+    }
     if (antes && !this.#wssEnLinea) {
       this.#ui.registro("aviso", `WSS ${texto.toLowerCase()}${detalle ? `: ${detalle}` : ""}`);
       this.#control.perdidaWss();
@@ -525,6 +544,8 @@ class App {
   // ================================================================== varios
   // ================================================================== escucha continua
   #alternarEscucha(encender) {
+    this.#quiereEscucha = encender;
+    Preferencias.guardar({ escucha: encender });
     if (encender && !this.#escucha.activa) {
       if (!EscuchaContinua.disponible()) {
         this.#ui.registro("aviso", "Este navegador no tiene reconocimiento de voz continuo (usa Chrome o Edge)");
@@ -542,6 +563,7 @@ class App {
     if (estado === "escuchando") this.#ui.escuchaEstado(`Escuchando… di «${CONFIG.PALABRA_CLAVE}, …»`, "ok");
     else if (estado === "apagada") this.#ui.escuchaEstado("Escucha apagada");
     else {
+      this.#quiereEscucha = false;  // sin permiso o sin micrófono: no se reintenta sola
       this.#ui.escuchaEstado(detalle || "Error de reconocimiento", "error");
       this.#ui.registro("error", `Escucha continua detenida: ${detalle}`);
     }
@@ -587,6 +609,27 @@ class App {
     this.#control.paginaOculta();
   }
 
+  /**
+   * Deja el control por voz prendido (y la escucha continua, si la persona la quiere):
+   * al iniciar sesión, al cambiar de carrito o de modo, al volver a la pestaña, al reabrirse el
+   * WSS y poco después de un fallo pasajero. Solo vuelve a LISTO: nunca reenvía órdenes ni
+   * confirma nada. Se queda apagado únicamente si la persona apaga el interruptor.
+   */
+  #mantenerEncendido() {
+    clearTimeout(this.#reencendido);
+    this.#reencendido = null;
+    if (!this.#quiereVoz || document.hidden || !this.#api.conSesion || !this.#catalogo.length) return;
+    const estado = this.#control.estado;
+    if (estado === ESTADOS.DESARMADO || estado === ESTADOS.ERROR) {
+      if (this.#control.modo === "real" && !this.#ws.enLinea) return;  // se intenta otra vez al abrir el WSS
+      this.#control.habilitar({ sesion: this.#api.conSesion, wss: this.#ws.enLinea });
+    }
+    if (this.#quiereEscucha && EscuchaContinua.disponible() && !this.#escucha.activa && this.#control.habilitado) {
+      if (this.#escucha.iniciar()) this.#ui.registro("info", `Escucha continua encendida: solo se atiende lo dicho después de «${CONFIG.PALABRA_CLAVE}»`);
+    }
+    this.#pintar(this.#control.instantanea());
+  }
+
   #iniciarRelojVigencia() {
     this.#detenerRelojVigencia();
     const paso = () => {
@@ -618,6 +661,9 @@ class App {
       escuchaDisponible: EscuchaContinua.disponible(),
     });
     if (s.estado !== ESTADOS.PROPUESTA) this.#detenerRelojVigencia();
+    if (this.#quiereVoz && !this.#reencendido && [ESTADOS.DESARMADO, ESTADOS.ERROR].includes(s.estado)) {
+      this.#reencendido = setTimeout(() => this.#mantenerEncendido(), 1500);
+    }
   }
 }
 

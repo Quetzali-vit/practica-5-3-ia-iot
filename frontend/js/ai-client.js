@@ -6,7 +6,7 @@
 
 import { CONFIG } from "./config.js";
 import { ErrorApi, Http } from "./api-client.js";
-import { GuardiaTexto, PalabraClave, normalizar } from "./command-controller.js";
+import { FrasesDetener, GuardiaTexto, PalabraClave, normalizar } from "./command-controller.js";
 
 export class ErrorIA extends Error {
   /**
@@ -110,8 +110,8 @@ export class InterpreteLocal {
     { codigo: "BAJAR_BRAZO", si: [/\b(baja|bajar|desciende|descender|abajo)/, /\b(brazo|pala)\b|^\S+$/] },
     { codigo: "GIRAR_IZQUIERDA", si: [/\bizquierda\b/] },
     { codigo: "GIRAR_DERECHA", si: [/\bderecha\b/] },
-    { codigo: "AVANZAR", si: [/\b(avanz|adelant|sigue|camina|arranca)/] },
-    { codigo: "RETROCEDER", si: [/\b(retroced|atras|reversa|regresa|recula)/] },
+    { codigo: "AVANZAR", si: [/\b(avanz|adelant|sigue|camina|arranca)|\b(ven|vente|acercate|arrimate)\b/] },
+    { codigo: "RETROCEDER", si: [/\b(retroced|atras|reversa|regresa|recula|alejate|hazte para atras)/] },
     { codigo: "DETENER", si: [/(\bdeten|\balto\b|^para\b|\bparate\b|\bfrena|\bstop\b|\bquieto)/] },
     { codigo: "LUZ", si: [/\b(luz|luces|foco)\b/] },
     { codigo: "SONIDO", si: [/\b(sonido|bocina|claxon|pita|suena)/] },
@@ -143,6 +143,10 @@ export class InterpreteLocal {
     const { orden: norma, motivo } = this.#clave.separar(transcripcion);
     if (norma === null) return responder({ valido: false, codigo: null, motivo });
     if (GuardiaTexto.manipulacion(transcripcion)) return responder({ valido: false, codigo: null, motivo: "La frase intenta cambiar las reglas" });
+    // Parar siempre vale, aunque lleve "no" («no te muevas»)
+    if (FrasesDetener.es(norma) && catalogo.some((c) => c.nombre === "DETENER")) {
+      return responder({ valido: true, codigo: "DETENER", motivo: null, orden: norma });
+    }
     if (GuardiaTexto.negada(norma)) return responder({ valido: false, codigo: null, motivo: "La frase tiene una negación" });
     if (GuardiaTexto.multiple(norma)) return responder({ valido: false, codigo: null, motivo: "La frase tiene varias órdenes" });
 
