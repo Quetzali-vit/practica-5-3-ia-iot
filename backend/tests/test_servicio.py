@@ -22,7 +22,7 @@ from main import Configuracion, crear_app  # noqa: E402
 from providers import (  # noqa: E402
     AccesoDenegado, ConstructorInstruccion, CuotaAgotada, ProveedorGemini, ProveedorGroq, ProveedorIA, RegistroProveedores, ResultadoProveedor, TiempoAgotado,
 )
-from schemas import ComandoCatalogo, GuardiaTexto, PropuestaIA, ValidadorPropuesta  # noqa: E402
+from schemas import ComandoCatalogo, GuardiaTexto, PalabraClave, PropuestaIA, ValidadorPropuesta  # noqa: E402
 from servicios import ErrorServicioVoz, InterpreteVoz, LimitadorPeticiones, ValidadorAudio  # noqa: E402
 
 # Catálogo real del vehículo 1 (GET /vehiculos/1/comandos, 06/12/2026)
@@ -73,7 +73,7 @@ class TestContratoJSON:
             assert error.value.tipo == "json_invalido"
 
     def test_json_en_bloque_de_codigo(self):
-        texto = '```json\n{"valido": true, "transcripcion": "avanza", "codigo": "AVANZAR", "duracion_ms": 600}\n```'
+        texto = '```json\n{"valido": true, "transcripcion": "carrito avanza", "codigo": "AVANZAR", "duracion_ms": 600}\n```'
         assert InterpreteVoz.leer_json(texto).codigo == "AVANZAR"
 
 
@@ -189,10 +189,57 @@ def test_instruccion_usa_solo_el_catalogo_real():
     assert "SUBIR_PALA" not in texto and "ABRIR_PALA" not in texto
 
 
+# ============================================================ palabra clave
+class TestPalabraClave:
+    clave = PalabraClave("carrito")
+    v = ValidadorPropuesta(CATALOGO, palabra_clave=PalabraClave("carrito"))
+
+    @pytest.mark.parametrize("frase, orden", [
+        ("carrito, pala arriba", "pala arriba"),
+        ("Ya casi acabo la tarea... ¡Carrito! Sube el brazo.", "sube el brazo"),
+        ("carito avanza", "avanza"),                       # como lo escribe a veces Whisper
+        ("oye carrito, carrito detente", "detente"),         # repetir la palabra no es otra orden
+    ])
+    def test_toma_solo_lo_dicho_despues(self, frase, orden):
+        assert self.clave.separar(frase) == (orden, None)
+
+    @pytest.mark.parametrize("frase, pista", [
+        ("sube el brazo", "No dijiste"),
+        ("hola carrito", "ninguna orden"),
+        ("carrito avanza, carrito sube el brazo", "varias veces"),
+        ("el carro de mi tío avanza", "No dijiste"),       # "carro" no es "carrito"
+    ])
+    def test_rechazos(self, frase, pista):
+        orden, motivo = self.clave.separar(frase)
+        assert orden is None and pista in motivo
+
+    def test_lo_de_antes_no_cuenta_para_negacion(self):
+        # "no" se dijo platicando, ANTES de la palabra clave: la orden es "avanza"
+        ok, codigo, _, _ = self.v.validar(propuesta(transcripcion="no sé, ya me cansé. Carrito, avanza", codigo="AVANZAR"))
+        assert ok and codigo == "AVANZAR"
+
+    def test_negacion_despues_de_la_palabra_si_cuenta(self):
+        ok, _, motivo, _ = self.v.validar(propuesta(transcripcion="carrito no avances", codigo="AVANZAR"))
+        assert not ok and "negación" in motivo
+
+    def test_sin_palabra_aunque_la_ia_diga_valido(self):
+        ok, codigo, motivo, _ = self.v.validar(propuesta(transcripcion="levanta el brazo"))
+        assert not ok and codigo is None and "carrito" in motivo
+
+    def test_pala_arriba_es_una_sola_orden(self):
+        ok, codigo, _, _ = self.v.validar(propuesta(transcripcion="carrito, sube la pala para arriba"))
+        assert ok and codigo == "SUBIR_BRAZO"
+
+    def test_instruccion_explica_la_palabra(self):
+        texto = ConstructorInstruccion(PalabraClave("carrito")).construir(CATALOGO)
+        assert "«carrito»" in texto and "pala arriba" in texto
+        assert "carrito" not in ConstructorInstruccion().construir(CATALOGO)
+
+
 # ============================================================ endpoint (con dobles)
 class ProveedorFalso(ProveedorIA):
     nombre = "gemini"
-    respuesta: object = '{"valido": true, "transcripcion": "avanza", "codigo": "AVANZAR", "duracion_ms": 600}'
+    respuesta: object = '{"valido": true, "transcripcion": "carrito avanza", "codigo": "AVANZAR", "duracion_ms": 600}'
     llamadas = 0
 
     @property
@@ -232,7 +279,7 @@ class ApiFalsa:
 
 @pytest.fixture
 def cliente():
-    ProveedorFalso.respuesta = '{"valido": true, "transcripcion": "avanza", "codigo": "AVANZAR", "duracion_ms": 600}'
+    ProveedorFalso.respuesta = '{"valido": true, "transcripcion": "carrito avanza", "codigo": "AVANZAR", "duracion_ms": 600}'
     config = Configuracion(cors_origins=["https://quetzali-vit.github.io"], ia_timeout_s=1, limite_por_minuto=5)
     app = crear_app(config, registro=RegistroProveedores(ProveedorFalso()), api=ApiFalsa())
     with TestClient(app) as c:
@@ -254,6 +301,13 @@ class TestEndpoint:
         cuerpo = r.json()
         assert cuerpo["valido"] and cuerpo["codigo"] == "AVANZAR" and cuerpo["duracion_ms"] == 600
         assert cuerpo["id_vehiculo"] == 1 and cuerpo["latencia_ms"] >= 0
+        assert cuerpo["orden"] == "avanza"
+
+    def test_sin_palabra_clave_no_hay_orden(self, cliente):
+        ProveedorFalso.respuesta = json.dumps({"valido": True, "transcripcion": "avanza", "codigo": "AVANZAR",
+                                               "duracion_ms": 600})
+        cuerpo = pedir(cliente, {"texto": "avanza"}).json()
+        assert cuerpo["valido"] is False and cuerpo["codigo"] is None and "carrito" in cuerpo["motivo"]
 
     def test_audio_wav(self, cliente):
         r = pedir(cliente, archivos={"audio": ("voz.wav", wav(1), "audio/wav")})

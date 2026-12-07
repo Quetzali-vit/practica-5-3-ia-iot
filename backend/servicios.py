@@ -19,7 +19,7 @@ import httpx
 from pydantic import ValidationError
 
 from providers import Audio, ConstructorInstruccion, ErrorProveedor, RegistroProveedores, TiempoAgotado
-from schemas import ComandoCatalogo, PropuestaIA, RespuestaInterpretacion, ValidadorPropuesta
+from schemas import ComandoCatalogo, PalabraClave, PropuestaIA, RespuestaInterpretacion, ValidadorPropuesta
 
 
 class ErrorServicioVoz(Exception):
@@ -168,10 +168,12 @@ class LimitadorPeticiones:
 class InterpreteVoz:
     """Orquesta: proveedor → JSON estricto → validación con el catálogo real → respuesta."""
 
-    def __init__(self, registro: RegistroProveedores, constructor: ConstructorInstruccion, timeout_s: float):
+    def __init__(self, registro: RegistroProveedores, constructor: ConstructorInstruccion, timeout_s: float,
+                 palabra_clave: PalabraClave | None = None):
         self._registro = registro
         self._constructor = constructor
         self._timeout = timeout_s
+        self._clave = palabra_clave
 
     async def interpretar(self, *, proveedor: str, catalogo: list[ComandoCatalogo], id_vehiculo: int,
                           audio: Audio | None = None, texto: str | None = None) -> RespuestaInterpretacion:
@@ -197,9 +199,11 @@ class InterpreteVoz:
             # Con Groq la transcripción verdadera es la de Whisper, no la que repite el chat
             propuesta = propuesta.model_copy(update={"transcripcion": resultado.transcripcion_stt[:500]})
 
-        valido, codigo, motivo, duracion = ValidadorPropuesta(catalogo).validar(propuesta)
+        validador = ValidadorPropuesta(catalogo, palabra_clave=self._clave)
+        valido, codigo, motivo, duracion = validador.validar(propuesta)
         return RespuestaInterpretacion(valido=valido, transcripcion=propuesta.transcripcion, codigo=codigo,
-                                       duracion_ms=duracion, motivo=motivo, proveedor=adaptador.nombre,
+                                       duracion_ms=duracion, motivo=motivo, orden=validador.orden_de(propuesta.transcripcion),
+                                       proveedor=adaptador.nombre,
                                        modelo=adaptador.modelo, id_vehiculo=id_vehiculo, latencia_ms=latencia)
 
     @staticmethod

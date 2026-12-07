@@ -23,7 +23,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from providers import ConstructorInstruccion, ProveedorGemini, ProveedorGroq, RegistroProveedores
-from schemas import ErrorServicio, RespuestaInterpretacion
+from schemas import ErrorServicio, PalabraClave, RespuestaInterpretacion
 from servicios import ClienteApiIoT, ErrorServicioVoz, InterpreteVoz, LimitadorPeticiones, ValidadorAudio
 
 load_dotenv()
@@ -45,6 +45,7 @@ class Configuracion:
     max_audio_ms: int = 8000
     ia_timeout_s: float = 20
     limite_por_minuto: int = 10
+    palabra_clave: str = "carrito"  # vacía = sin palabra de activación
 
     @classmethod
     def desde_entorno(cls) -> "Configuracion":
@@ -62,6 +63,7 @@ class Configuracion:
             max_audio_ms=int(e("MAX_AUDIO_MS", cls.max_audio_ms)),
             ia_timeout_s=float(e("IA_TIMEOUT_S", cls.ia_timeout_s)),
             limite_por_minuto=int(e("LIMITE_POR_MINUTO", cls.limite_por_minuto)),
+            palabra_clave=e("PALABRA_CLAVE", cls.palabra_clave).strip(),
         )
 
 
@@ -112,7 +114,8 @@ def crear_app(config: Configuracion | None = None, *, registro: RegistroProveedo
     )
     validador_audio = ValidadorAudio(config.max_audio_bytes, config.max_audio_ms)
     limitador = LimitadorPeticiones(config.limite_por_minuto)
-    interprete = InterpreteVoz(registro, ConstructorInstruccion(), config.ia_timeout_s)
+    clave = PalabraClave(config.palabra_clave) if config.palabra_clave else None
+    interprete = InterpreteVoz(registro, ConstructorInstruccion(clave), config.ia_timeout_s, clave)
     http_propio: list[httpx.AsyncClient] = []
 
     @asynccontextmanager

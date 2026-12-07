@@ -36,6 +36,7 @@ class RespuestaInterpretacion(BaseModel):
     codigo: str | None = Field(description="Nombre del comando del catálogo real (p. ej. SUBIR_BRAZO) o null")
     duracion_ms: int
     motivo: str | None = Field(default=None, description="Por qué se rechazó, si valido es false")
+    orden: str | None = Field(default=None, description="Lo dicho después de la palabra clave (lo único que se interpreta)")
     proveedor: str
     modelo: str
     id_vehiculo: int
@@ -78,8 +79,8 @@ class GuardiaTexto:
         "RETROCEDER": ("retroced", "atras", "reversa", "regresa", "recula"),
         "GIRAR_IZQUIERDA": ("izquierda",),
         "GIRAR_DERECHA": ("derecha",),
-        "SUBIR_BRAZO": ("sube", "subir", "levanta", "eleva", "alza"),
-        "BAJAR_BRAZO": ("baja", "bajar", "desciende", "descender"),
+        "SUBIR_BRAZO": ("sube", "subir", "levanta", "eleva", "alza", "arriba"),
+        "BAJAR_BRAZO": ("baja", "bajar", "desciende", "descender", "abajo"),
         # "para" no se usa: también es preposición ("sube el brazo para arriba")
         "DETENER": ("deten", "parate", "alto", "frena", "stop", "quieto"),
         "SONIDO": ("sonido", "bocina", "claxon", "pita", "suena"),
@@ -115,17 +116,73 @@ class GuardiaTexto:
         return nombre
 
 
+class PalabraClave:
+    """Palabra de activación: el vehículo solo atiende lo que se dice DESPUÉS de ella.
+
+    La persona puede hablar normal ("ya casi acabo... carrito, pala arriba"): lo de antes se
+    ignora. Sin la palabra no hay orden. Si aparece varias veces con algo después de cada
+    una, son varias órdenes y se rechaza. Incluye variantes con las que el reconocimiento
+    de voz suele escribirla.
+    """
+
+    VARIANTES = {"carrito": ("carrito", "carito", "karrito", "karito", "carritos")}
+
+    def __init__(self, palabra: str = "carrito"):
+        self._palabra = normalizar(palabra) or "carrito"
+        self._formas = set(self.VARIANTES.get(self._palabra, (self._palabra,)))
+
+    @property
+    def palabra(self) -> str:
+        return self._palabra
+
+    def segmentos(self, texto: str) -> list[str] | None:
+        """Lo dicho después de cada aparición de la palabra. None si no aparece."""
+        palabras = normalizar(texto).split()
+        posiciones = [i for i, p in enumerate(palabras) if p in self._formas]
+        if not posiciones:
+            return None
+        cortes = posiciones + [len(palabras)]
+        return [" ".join(palabras[a + 1:b]) for a, b in zip(cortes, cortes[1:])]
+
+    def separar(self, texto: str) -> tuple[str | None, str | None]:
+        """Devuelve (orden, motivo_de_rechazo)."""
+        segmentos = self.segmentos(texto)
+        if segmentos is None:
+            return None, f"No dijiste «{self._palabra}»: no era una orden para el vehículo"
+        con_orden = [s for s in segmentos if s]
+        if not con_orden:
+            return None, f"Dijiste «{self._palabra}» pero ninguna orden después"
+        if len(con_orden) > 1:
+            return None, f"Dijiste «{self._palabra}» varias veces con órdenes distintas: di una sola"
+        return con_orden[0], None
+
+
 class ValidadorPropuesta:
     """Valida la propuesta contra el catálogo real y el contrato, sin confiar en la IA."""
 
-    def __init__(self, catalogo: list[ComandoCatalogo], guardia: GuardiaTexto | None = None):
+    def __init__(self, catalogo: list[ComandoCatalogo], guardia: GuardiaTexto | None = None,
+                 palabra_clave: PalabraClave | None = None):
         self._nombres = {c.nombre for c in catalogo if c.activo}
         self._guardia = guardia or GuardiaTexto()
+        self._clave = palabra_clave  # None = sin palabra de activación
+
+    def orden_de(self, transcripcion: str) -> str | None:
+        """Lo que se interpreta: lo dicho después de la palabra clave (o todo, si no se usa)."""
+        if self._clave is None:
+            return transcripcion.strip() or None
+        return self._clave.separar(transcripcion)[0]
 
     def validar(self, propuesta: PropuestaIA) -> tuple[bool, str | None, str | None, int]:
         """Devuelve (valido, codigo, motivo, duracion_ms)."""
         texto = propuesta.transcripcion.strip()
         duracion = propuesta.duracion_ms
+
+        # La palabra clave se revisa primero y sin confiar en el modelo
+        if texto and self._clave is not None:
+            orden, motivo = self._clave.separar(texto)
+            if orden is None:
+                return False, None, motivo, self._acotar(duracion)
+            texto = orden  # negación y varias órdenes se revisan solo en la orden
 
         if not propuesta.valido:
             return False, None, "La IA no reconoció una orden válida del catálogo", self._acotar(duracion)
