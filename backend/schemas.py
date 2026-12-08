@@ -14,12 +14,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 
-# Pulso de un comando. Decisión de la usuaria (07/12/2026): cada orden dura 4 s (el carrito se para solo
-# a los 4 s de recibir un movimiento, así que 4 s es lo más que aguanta una sola orden)
 DURACION_MIN_MS = 500
-DURACION_MAX_MS = 4000
-DURACION_POCO_MS = 1000     # «un poco», «poquito»
-DURACION_NORMAL_MS = 4000   # sin decir cuánto
+DURACION_MAX_MS = 1000
 PATRON_CODIGO = re.compile(r"^[A-Z][A-Z0-9_]{1,59}$")
 
 # Secuencias (rutinas fijas y las que arma la IA): pasos de [comando, ms] o, en los giros, [comando, grados]

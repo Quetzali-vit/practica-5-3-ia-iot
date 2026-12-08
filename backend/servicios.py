@@ -23,7 +23,7 @@ from pydantic import ValidationError
 
 from providers import Audio, ConstructorInstruccion, ErrorProveedor, RegistroProveedores, TiempoAgotado
 from rutinas import RepertorioRutinas
-from schemas import (CODIGO_SECUENCIA, COMANDOS_GIRO, COMANDOS_SIN_VOZ, GRADOS_MAX, GRADOS_MIN, DURACION_MAX_MS, DURACION_MIN_MS, DURACION_NORMAL_MS, PASO_MAX_MS, PASO_MIN_MS,
+from schemas import (CODIGO_SECUENCIA, COMANDOS_GIRO, COMANDOS_SIN_VOZ, GRADOS_MAX, GRADOS_MIN, DURACION_MAX_MS, DURACION_MIN_MS, PASO_MAX_MS, PASO_MIN_MS,
                      SECUENCIA_MS_MAX, ComandoCatalogo, PalabraClave, normalizar, PropuestaIA, RespuestaInterpretacion,
                      ValidadorPropuesta)
 
@@ -283,7 +283,7 @@ class InterpreteVoz:
         datos = {k: v for k, v in datos.items() if k in cls.CAMPOS}
         duracion = datos.get("duracion_ms")
         if duracion is None:
-            datos["duracion_ms"] = DURACION_NORMAL_MS
+            datos["duracion_ms"] = 700
         elif isinstance(duracion, float) and math.isfinite(duracion):
             datos["duracion_ms"] = round(duracion)
         for campo in ("titulo", "motivo"):

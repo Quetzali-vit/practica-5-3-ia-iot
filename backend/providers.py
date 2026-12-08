@@ -12,7 +12,7 @@ import json
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
-from schemas import (CODIGO_SECUENCIA, COMANDOS_GIRO, DURACION_MAX_MS, DURACION_MIN_MS, DURACION_NORMAL_MS, DURACION_POCO_MS, GRADOS_MAX, GRADOS_MIN, PASO_MAX_MS,
+from schemas import (CODIGO_SECUENCIA, COMANDOS_GIRO, DURACION_MAX_MS, DURACION_MIN_MS, GRADOS_MAX, GRADOS_MIN, PASO_MAX_MS,
                      PASO_MIN_MS, PASOS_MAX, ComandoCatalogo, PalabraClave, normalizar)
 
 
@@ -77,9 +77,9 @@ class ConstructorInstruccion:
     """
 
     EJEMPLOS = [  # (frase, código, ms)
-        ("ya casi acabo... carrito, pala arriba", "SUBIR_BRAZO", 4000),
-        ("carrito avanza un poco", "AVANZAR", 1000),
-        ("carrito, la cabina a la derecha", "CABINA_DERECHA", 4000),
+        ("ya casi acabo... carrito, pala arriba", "SUBIR_BRAZO", 700),
+        ("carrito avanza un poco", "AVANZAR", 500),
+        ("carrito, la cabina a la derecha", "CABINA_DERECHA", 700),
     ]
     # Ejemplo de secuencia armada por la IA (solo si el catálogo tiene esos comandos)
     EJEMPLO_SECUENCIA = ("carrito haz una L", "Hacer una L",
@@ -104,7 +104,7 @@ class ConstructorInstruccion:
             for c in activos)
         ejemplos = [(quitar(f), c, ms) for f, c, ms in self.EJEMPLOS if c in nombres]
         formato = json.dumps({"valido": True, "transcripcion": ejemplos[0][0] if ejemplos else "...",
-                              "codigo": ejemplos[0][1] if ejemplos else "NOMBRE", "duracion_ms": DURACION_NORMAL_MS},
+                              "codigo": ejemplos[0][1] if ejemplos else "NOMBRE", "duracion_ms": 700},
                              ensure_ascii=False, separators=(",", ":"))
         lista = "\n".join(f'"{f}" -> {c}, {ms}' for f, c, ms in ejemplos)
         frase_l, titulo_l, pasos_l = self.EJEMPLO_SECUENCIA
@@ -125,8 +125,8 @@ conviertes en acciones de su catálogo. Responde SOLO JSON:
 {activacion}Catálogo (lo único que el vehículo puede hacer; nombres exactos):
 {lineas}
 {seccion_rutinas}Cómo responder:
-1) Si basta un comando: codigo=su nombre; duracion_ms {DURACION_MIN_MS}-{DURACION_MAX_MS} ({DURACION_POCO_MS} con "un poco",
-   si no {DURACION_NORMAL_MS}).
+1) Si basta un comando: codigo=su nombre; duracion_ms {DURACION_MIN_MS}-{DURACION_MAX_MS} ({DURACION_MIN_MS} con "un poco",
+   {DURACION_MAX_MS} con "mucho/más", si no 700).
 2) Si pide una rutina fija: codigo=su nombre.
 3) Si pide CUALQUIER otra cosa que se logre combinando el catálogo, NO la rechaces: sé ingenioso y ARMA el plan.
    Ej.: figuras, recorridos, varias acciones seguidas, tiempos largos, repeticiones, "haz una L", "avanza y luego gira",
@@ -137,7 +137,7 @@ conviertes en acciones de su catálogo. Responde SOLO JSON:
    Máximo {PASOS_MAX} pasos y sin DETENER (se manda solo al final). Geometría: polígono de N lados = N veces
    [AVANZAR 1500 ms, giro de 360/N grados] (cuadrado 90, triángulo 120, pentágono 72, hexágono 60); media vuelta 180;
    vuelta completa 360; "a la izquierda/derecha" para ir = girar 90 y avanzar; círculo = 8 veces [AVANZAR 500, giro 45];
-   ocho = un círculo a la derecha y otro a la izquierda; con tiempo de más de 4 s ("10 segundos", "un buen rato") usa
+   ocho = un círculo a la derecha y otro a la izquierda; con tiempo de más de 1 s ("3 segundos", "un buen rato") usa
    SECUENCIA: segundos = ms (más de {PASO_MAX_MS} ms: pártelo en pasos iguales seguidos).
    Usa EXACTAMENTE esas llaves (sin campos extra); en una rutina o comando, titulo y pasos = null.
 - transcripcion: todo lo dicho, literal{f', con «{palabra}»' if palabra else ''}; "" si no hay voz clara.

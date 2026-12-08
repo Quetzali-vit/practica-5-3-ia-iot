@@ -52,8 +52,7 @@ await prueba("código desconocido, inventado o con forma de ruta/SQL → rechazo
 });
 
 await prueba("duración negativa, cero o excesiva → rechazo", () => {
-  for (const duracion_ms of [-500, 0, 499, 4001, 999999]) igual(false, validador.validar(json({ duracion_ms })).ok, String(duracion_ms));
-  igual(true, validador.validar(json({ duracion_ms: 4000 })).ok, "una orden puede durar 4 s");
+  for (const duracion_ms of [-500, 0, 499, 1001, 999999]) igual(false, validador.validar(json({ duracion_ms })).ok, String(duracion_ms));
 });
 
 await prueba("tipos erróneos → rechazo", () => {
@@ -81,12 +80,12 @@ await prueba("guardia de texto: frases simples no son múltiples ni negadas", ()
 // ============================================================ intérprete local (reglas, texto de prueba)
 const local = new InterpreteLocal();
 const frases = [
-  ["Avanza un poco", "AVANZAR", 1000], ["Muévete hacia atrás", "RETROCEDER", 4000], ["Gira a la izquierda", "GIRAR_IZQUIERDA", 4000],
-  ["da vuelta a la derecha", "GIRAR_DERECHA", 4000], ["Levanta el brazo", "SUBIR_BRAZO", 4000], ["baja el brazo", "BAJAR_BRAZO", 4000],
-  ["gira la cabina a la derecha", "CABINA_DERECHA", 4000], ["cabina a la izquierda", "CABINA_IZQUIERDA", 4000],
-  ["Detente", "DETENER", 4000], ["alto", "DETENER", 4000], ["toca la bocina", "SONIDO", 4000],
-  ["enciéndete", "ENCENDER_APAGAR", 4000], ["avanza mucho", "AVANZAR", 4000],
-  ["pala arriba", "SUBIR_BRAZO", 4000], ["pala abajo", "BAJAR_BRAZO", 4000], ["sube la pala", "SUBIR_BRAZO", 4000],
+  ["Avanza un poco", "AVANZAR", 500], ["Muévete hacia atrás", "RETROCEDER", 700], ["Gira a la izquierda", "GIRAR_IZQUIERDA", 700],
+  ["da vuelta a la derecha", "GIRAR_DERECHA", 700], ["Levanta el brazo", "SUBIR_BRAZO", 700], ["baja el brazo", "BAJAR_BRAZO", 700],
+  ["gira la cabina a la derecha", "CABINA_DERECHA", 700], ["cabina a la izquierda", "CABINA_IZQUIERDA", 700],
+  ["Detente", "DETENER", 700], ["alto", "DETENER", 700], ["toca la bocina", "SONIDO", 700],
+  ["enciéndete", "ENCENDER_APAGAR", 700], ["avanza mucho", "AVANZAR", 1000],
+  ["pala arriba", "SUBIR_BRAZO", 700], ["pala abajo", "BAJAR_BRAZO", 700], ["sube la pala", "SUBIR_BRAZO", 700],
 ].map(([frase, codigo, ms]) => [`Carrito, ${frase}`, codigo, ms]);
 await prueba("intérprete local: frases equivalentes → códigos reales del catálogo", async () => {
   for (const [frase, codigo, ms] of frases) {
