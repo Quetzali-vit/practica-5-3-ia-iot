@@ -9,6 +9,9 @@ una subclase de `ProveedorIA` y se registra; el resto del servicio no cambia (OC
 from __future__ import annotations
 
 import json
+import math
+import re
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
@@ -279,24 +282,66 @@ class ProveedorGroq(ProveedorIA):
             self._cliente = Groq(api_key=self._api_key, timeout=self._timeout_s, max_retries=0)
         return self._cliente
 
+    # Límite POR MINUTO (8000 tokens en el plan gratuito; cada orden usa ~2500): Groq pide esperar unos
+    # segundos. En vez de mostrar el error, se espera y se reintenta solo. Si la espera es larga (límite
+    # del día), se avisa cuándo se renueva.
+    ESPERA_MAX_S = 9.0
+    REINTENTOS = 2
+
+    @staticmethod
+    def segundos(texto) -> float | None:
+        """'7', '1.5', '697ms', '2.5s', '1m3s', '2h34m4.8s' → segundos (None si no se entiende)."""
+        texto = str(texto or "").strip().lower()
+        if not texto:
+            return None
+        try:
+            return float(texto)
+        except ValueError:
+            pass
+        partes = re.findall(r"(\d+(?:\.\d+)?)(ms|h|m|s)", texto)
+        if not partes or "".join(n + u for n, u in partes) != texto:
+            return None
+        escala = {"ms": 0.001, "s": 1, "m": 60, "h": 3600}
+        return sum(float(n) * escala[u] for n, u in partes)
+
+    @classmethod
+    def espera_de(cls, error) -> float | None:
+        cabeceras = getattr(getattr(error, "response", None), "headers", None) or {}
+        return cls.segundos(cabeceras.get("retry-after")) or cls.segundos(cabeceras.get("x-ratelimit-reset-tokens"))
+
+    @staticmethod
+    def mensaje_cuota(espera: float | None) -> str:
+        if espera is None:
+            return "La IA (Groq) llegó a su límite gratuito. Espera un momento y repite la orden; no se activan pagos."
+        if espera < 90:
+            return f"La IA (Groq) llegó a su límite por minuto. Repite la orden en {math.ceil(espera)} s; no se activan pagos."
+        horas, minutos = divmod(math.ceil(espera / 60), 60)
+        cuando = f"{horas} h {minutos} min" if horas else f"{minutos} min"
+        return f"La IA (Groq) llegó a su límite del día. Se renueva en unos {cuando}; no se activan pagos."
+
     def _llamar(self, funcion, *args, **kwargs):
         import groq
 
-        try:
-            return funcion(*args, **kwargs)
-        except groq.RateLimitError as error:
-            raise CuotaAgotada("Cuota gratuita de Groq agotada. Espera o cambia de proveedor; no se activan pagos.") from error
-        except groq.APITimeoutError as error:
-            raise TiempoAgotado("Groq no respondió a tiempo") from error
-        except (groq.AuthenticationError, groq.PermissionDeniedError) as error:
-            raise AccesoDenegado("Groq rechazó la clave. Revisa GROQ_API_KEY en backend/.env.") from error
-        except groq.NotFoundError as error:
-            raise AccesoDenegado(f"Groq ya no ofrece el modelo configurado ({self.modelo}). "
-                                 "Cambia GROQ_CHAT_MODEL/GROQ_STT_MODEL en backend/.env.") from error
-        except groq.APIStatusError as error:
-            raise ErrorProveedor(f"Groq respondió un error ({error.status_code})") from error
-        except groq.APIConnectionError as error:
-            raise ErrorProveedor("No se pudo conectar con Groq") from error
+        for intento in range(self.REINTENTOS + 1):
+            try:
+                return funcion(*args, **kwargs)
+            except groq.RateLimitError as error:
+                espera = self.espera_de(error)
+                if intento < self.REINTENTOS and espera is not None and espera <= self.ESPERA_MAX_S:
+                    time.sleep(espera + 0.3)
+                    continue
+                raise CuotaAgotada(self.mensaje_cuota(espera)) from error
+            except groq.APITimeoutError as error:
+                raise TiempoAgotado("Groq no respondió a tiempo") from error
+            except (groq.AuthenticationError, groq.PermissionDeniedError) as error:
+                raise AccesoDenegado("Groq rechazó la clave. Revisa GROQ_API_KEY en backend/.env.") from error
+            except groq.NotFoundError as error:
+                raise AccesoDenegado(f"Groq ya no ofrece el modelo configurado ({self.modelo}). "
+                                     "Cambia GROQ_CHAT_MODEL/GROQ_STT_MODEL en backend/.env.") from error
+            except groq.APIStatusError as error:
+                raise ErrorProveedor(f"Groq respondió un error ({error.status_code})") from error
+            except groq.APIConnectionError as error:
+                raise ErrorProveedor("No se pudo conectar con Groq") from error
 
     def _opciones_razonamiento(self) -> dict:
         # Los modelos gpt-oss razonan antes de responder: "low" basta para elegir un comando y es más rápido

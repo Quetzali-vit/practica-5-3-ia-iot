@@ -719,3 +719,60 @@ class TestIARealMasTolerante:
         assert p.codigo == "GIRAR_DERECHA"
         assert InterpreteVoz.girar_en_grados(propuesta(codigo="AVANZAR", transcripcion="carrito avanza 90 grados"),
                                              "avanza 90 grados").codigo == "AVANZAR"
+
+
+# ============================================================ límite por minuto de Groq: esperar y reintentar
+class TestLimiteGroq:
+    @staticmethod
+    def limite(cabeceras):
+        import groq
+        import httpx
+
+        respuesta = httpx.Response(429, headers=cabeceras, request=httpx.Request("POST", "https://api.groq.com/x"))
+        return groq.RateLimitError("Rate limit reached", response=respuesta, body=None)
+
+    @pytest.mark.parametrize("texto, segundos", [
+        ("7", 7), ("1.5", 1.5), ("697ms", 0.697), ("2.5s", 2.5), ("1m3s", 63), ("2h34m4.8s", 9244.8),
+        ("", None), (None, None), ("pronto", None),
+    ])
+    def test_lee_el_tiempo_de_espera(self, texto, segundos):
+        resultado = ProveedorGroq.segundos(texto)
+        assert resultado == pytest.approx(segundos) if segundos is not None else resultado is None
+
+    def test_limite_por_minuto_espera_y_reintenta_solo(self, monkeypatch):
+        esperas = []
+        monkeypatch.setattr("providers.time.sleep", esperas.append)
+        groq_ = ProveedorGroq("clave-falsa", "whisper", "modelo", 5)
+        llamadas = []
+
+        def funcion():
+            llamadas.append(1)
+            if len(llamadas) < 3:
+                raise self.limite({"retry-after": "2"})
+            return "ok"
+
+        assert groq_._llamar(funcion) == "ok"
+        assert len(llamadas) == 3 and esperas == [pytest.approx(2.3)] * 2
+
+    def test_si_sigue_el_limite_avisa_en_cuanto_tiempo(self, monkeypatch):
+        monkeypatch.setattr("providers.time.sleep", lambda _: None)
+        groq_ = ProveedorGroq("clave-falsa", "whisper", "modelo", 5)
+
+        def funcion():
+            raise self.limite({"retry-after": "3"})
+
+        with pytest.raises(CuotaAgotada) as info:
+            groq_._llamar(funcion)
+        assert "por minuto" in info.value.mensaje and "3 s" in info.value.mensaje
+
+    def test_limite_del_dia_no_espera_y_dice_cuando_se_renueva(self, monkeypatch):
+        esperas = []
+        monkeypatch.setattr("providers.time.sleep", esperas.append)
+        groq_ = ProveedorGroq("clave-falsa", "whisper", "modelo", 5)
+
+        def funcion():
+            raise self.limite({"retry-after": "5400"})
+
+        with pytest.raises(CuotaAgotada) as info:
+            groq_._llamar(funcion)
+        assert esperas == [] and "del día" in info.value.mensaje and "1 h 30 min" in info.value.mensaje
