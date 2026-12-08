@@ -40,7 +40,7 @@ function interpretarFalso(texto) {
   if (t.includes("vuela")) return { valido: false, transcripcion: texto, codigo: null, duracion_ms: 500, motivo: "No puedo volar: solo avanzo, giro y muevo la pala." };
   const hallado = tabla.find(([clave]) => t.includes(clave));
   if (!hallado || /(^|carrito,? )no /.test(t)) return { valido: false, transcripcion: texto, codigo: null, duracion_ms: 500, motivo: "La IA no reconoció una orden válida del catálogo" };
-  return { valido: true, transcripcion: texto, codigo: hallado[1], duracion_ms: 4000, motivo: null };
+  return { valido: true, transcripcion: texto, codigo: hallado[1], duracion_ms: 600, motivo: null };
 }
 
 const fetchReal = window.fetch.bind(window);
