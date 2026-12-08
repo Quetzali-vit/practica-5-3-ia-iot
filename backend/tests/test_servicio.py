@@ -604,7 +604,7 @@ class TestSecuencias:
         ([{"comando": "AVANZAR", "grados": 90}], "solo los giros"),
         ([{"comando": "GIRAR_DERECHA", "grados": 900}], "fuera de"),
         ([{"comando": "AVANZAR", "ms": 1000, "grados": 5}], "uno de los dos"),
-        ([{"comando": "AVANZAR", "ms": 3000}] * 25, "entre 1"),
+        ([{"comando": "AVANZAR", "ms": 500}] * 41, "entre 1"),
         ([{"comando": "AVANZAR", "ms": 3500}] * 12, "dura más"),
         ([{"comando": "AVANZAR", "ms": "mucho"}], "número"),
         ([{"comando": "AVANZAR", "ruta": "/x"}], "mal formado"),
@@ -659,3 +659,37 @@ class TestSecuencias:
                                                "codigo": "LUZ", "duracion_ms": 700})
         cuerpo = pedir(cliente, {"texto": "carrito prende la luz"}).json()
         assert not cuerpo["valido"] and "no está disponible" in cuerpo["motivo"]
+
+
+class TestIARealMasTolerante:
+    """Lo que la IA real (Groq) hizo en el servidor el 07/12/2026 y se corrigió."""
+
+    NOMBRES = {c.nombre for c in SIN_LUZ}
+
+    def test_avanza_tres_segundos_se_vuelve_secuencia(self):
+        p = InterpreteVoz.alargar(propuesta(transcripcion="carrito avanza tres segundos", codigo="AVANZAR",
+                                            duracion_ms=3000), self.NOMBRES)
+        assert p.codigo == CODIGO_SECUENCIA and p.pasos == [{"comando": "AVANZAR", "ms": 3000}]
+        largo = InterpreteVoz.alargar(propuesta(codigo="AVANZAR", duracion_ms=8000), self.NOMBRES)
+        assert len(largo.pasos) == 3 and all(x["ms"] <= 3500 for x in largo.pasos)
+        v = ValidadorPropuesta(SIN_LUZ, palabra_clave=CLAVE, rutinas=REPERTORIO.para(SIN_LUZ))
+        assert v.validar(p)[:2] == (True, CODIGO_SECUENCIA)
+
+    def test_pulso_normal_y_sin_pulso_no_cambian_de_forma(self):
+        assert InterpreteVoz.alargar(propuesta(codigo="AVANZAR", duracion_ms=700), self.NOMBRES).codigo == "AVANZAR"
+        sonido = InterpreteVoz.alargar(propuesta(codigo="SONIDO", duracion_ms=3000), self.NOMBRES)
+        assert sonido.codigo == "SONIDO" and sonido.duracion_ms == 1000
+        assert InterpreteVoz.alargar(propuesta(codigo="AVANZAR", duracion_ms=99000), self.NOMBRES).codigo == "AVANZAR"
+
+    def test_json_con_detalles_distintos_se_ajusta(self):
+        texto = json.dumps({"valido": True, "transcripcion": "carrito haz un triángulo", "codigo": "RUTINA_TRIANGULO",
+                            "duracion_ms": None, "titulo": 5, "pasos": "no", "motivo": None, "confianza": 0.9})
+        p = InterpreteVoz.leer_json(texto)
+        assert p.codigo == "RUTINA_TRIANGULO" and p.duracion_ms == 700 and p.titulo is None and p.pasos is None
+        assert InterpreteVoz.leer_json(texto.replace("null", "650.0", 1)).duracion_ms == 650
+
+    def test_lo_que_no_tiene_arreglo_sigue_siendo_error(self):
+        for malo in ('{"valido": "si", "transcripcion": "x", "codigo": "AVANZAR", "duracion_ms": 500}',
+                     '{"transcripcion": "x", "codigo": "AVANZAR", "duracion_ms": 500}'):
+            with pytest.raises(ErrorServicioVoz):
+                InterpreteVoz.leer_json(malo)

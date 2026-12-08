@@ -10,6 +10,8 @@ import asyncio
 import hashlib
 import io
 import json
+import logging
+import math
 import time
 import wave
 from array import array
@@ -20,8 +22,13 @@ from pydantic import ValidationError
 
 from providers import Audio, ConstructorInstruccion, ErrorProveedor, RegistroProveedores, TiempoAgotado
 from rutinas import RepertorioRutinas
-from schemas import (CODIGO_SECUENCIA, COMANDOS_SIN_VOZ, ComandoCatalogo, PalabraClave, PropuestaIA,
-                     RespuestaInterpretacion, ValidadorPropuesta)
+from schemas import (CODIGO_SECUENCIA, COMANDOS_SIN_VOZ, DURACION_MAX_MS, DURACION_MIN_MS, PASO_MAX_MS, PASO_MIN_MS,
+                     SECUENCIA_MS_MAX, ComandoCatalogo, PalabraClave, PropuestaIA, RespuestaInterpretacion,
+                     ValidadorPropuesta)
+
+registro_log = logging.getLogger("voz-iot")
+# Comandos sin pulso: su duración no significa nada (se acota en vez de rechazar)
+COMANDOS_SIN_PULSO = frozenset({"DETENER", "ENCENDER_APAGAR", "SONIDO", "LUZ"})
 
 
 class ErrorServicioVoz(Exception):
@@ -205,6 +212,7 @@ class InterpreteVoz:
         if resultado.transcripcion_stt is not None:
             # Con Groq la transcripción verdadera es la de Whisper, no la que repite el chat
             propuesta = propuesta.model_copy(update={"transcripcion": resultado.transcripcion_stt[:500]})
+        propuesta = self.alargar(propuesta, {c.nombre for c in catalogo if c.activo})
 
         validador = ValidadorPropuesta(catalogo, palabra_clave=self._clave, rutinas=rutinas)
         valido, codigo, motivo, duracion = validador.validar(propuesta)
@@ -215,6 +223,47 @@ class InterpreteVoz:
                                        pasos=validador.pasos_de(propuesta) if secuencia else None,
                                        proveedor=adaptador.nombre,
                                        modelo=adaptador.modelo, id_vehiculo=id_vehiculo, latencia_ms=latencia)
+
+    @staticmethod
+    def alargar(propuesta: PropuestaIA, nombres: set[str]) -> PropuestaIA:
+        """Un comando con más tiempo del de un pulso («avanza 3 segundos») se vuelve una SECUENCIA del mismo
+        comando partida en pasos de ≤ 3.5 s, en vez de rechazarse. En el sonido o el encendido el tiempo no
+        importa: se acota."""
+        codigo, duracion = propuesta.codigo, propuesta.duracion_ms
+        if not propuesta.valido or codigo not in nombres or DURACION_MIN_MS <= duracion <= DURACION_MAX_MS:
+            return propuesta
+        if codigo in COMANDOS_SIN_PULSO:
+            return propuesta.model_copy(update={"duracion_ms": min(max(duracion, DURACION_MIN_MS), DURACION_MAX_MS)})
+        if not DURACION_MAX_MS < duracion <= SECUENCIA_MS_MAX:
+            return propuesta  # fuera de todo rango: el validador la rechaza
+        partes = math.ceil(duracion / PASO_MAX_MS)
+        ms = max(PASO_MIN_MS, round(duracion / partes))
+        titulo = f"{codigo.replace('_', ' ').capitalize()} {duracion / 1000:g} s"
+        return propuesta.model_copy(update={"codigo": CODIGO_SECUENCIA, "titulo": titulo, "duracion_ms": 700,
+                                            "pasos": [{"comando": codigo, "ms": ms}] * partes})
+
+    # Lo que el modelo a veces manda distinto y no cambia el sentido: se ajusta en vez de fallar
+    CAMPOS = ("valido", "transcripcion", "codigo", "duracion_ms", "titulo", "pasos", "motivo")
+
+    @classmethod
+    def ajustar(cls, datos: dict) -> dict:
+        sobrantes = sorted(set(datos) - set(cls.CAMPOS))
+        if sobrantes:
+            registro_log.info("La IA mandó campos de más (se ignoran): %s", ", ".join(sobrantes)[:200])
+        datos = {k: v for k, v in datos.items() if k in cls.CAMPOS}
+        duracion = datos.get("duracion_ms")
+        if duracion is None:
+            datos["duracion_ms"] = 700
+        elif isinstance(duracion, float) and math.isfinite(duracion):
+            datos["duracion_ms"] = round(duracion)
+        for campo in ("titulo", "motivo"):
+            if campo in datos and not isinstance(datos[campo], str):
+                datos[campo] = None
+        if "pasos" in datos and not isinstance(datos["pasos"], list):
+            datos["pasos"] = None
+        if datos.get("codigo") is not None and not isinstance(datos["codigo"], str):
+            datos["codigo"] = None
+        return datos
 
     @staticmethod
     def leer_json(texto: str) -> PropuestaIA:
@@ -230,6 +279,7 @@ class InterpreteVoz:
         if not isinstance(datos, dict):
             raise ErrorServicioVoz(502, "json_invalido", "La IA no respondió un objeto JSON")
         try:
-            return PropuestaIA.model_validate(datos)
+            return PropuestaIA.model_validate(InterpreteVoz.ajustar(datos))
         except ValidationError as error:
+            registro_log.warning("JSON de la IA fuera de contrato: %s", limpio[:300])
             raise ErrorServicioVoz(502, "json_invalido", "El JSON de la IA no cumple el contrato") from error

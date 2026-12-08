@@ -175,7 +175,7 @@ La autora pidió que el control sea **inteligente**: si se pide algo que no es u
 
 Cómo se mantiene seguro:
 - La IA puede **combinar**, pero **nunca inventa comandos**: cada paso se revisa contra el **catálogo real**, en el
-  servicio **y** en el navegador (`schemas.Paso` / `rutinas.js Paso`, mismas reglas). Límites: 1–24 pasos, cada uno de
+  servicio **y** en el navegador (`schemas.Paso` / `rutinas.js Paso`, mismas reglas). Límites: 1–40 pasos, cada uno de
   300–3500 ms (el carrito se para solo a los 4 s), giros de 10–360°, sin DETENER adentro, máximo 40 s / 4 vueltas.
 - Las rutinas fijas de `frontend/rutinas.json` usan el **mismo formato** y se validan al cargar; una mal formada se
   ignora (con aviso). Solo se ofrecen las rutinas cuyos comandos existen (activos) en el catálogo real.
@@ -340,7 +340,7 @@ por CORS el origen de GitHub Pages, así que con la API real se prueba desde la 
 ## Pruebas
 
 ### Automáticas (hechas)
-- `backend`: **140/140** con pytest — secuencias de la IA (pasos, rangos, grados, catálogo, sin luz), rutinas (carga de `rutinas.json`, rutinas mal formadas, filtro por catálogo y
+- `backend`: **144/144** con pytest — secuencias de la IA (pasos, rangos, grados, catálogo, sin luz), rutinas (carga de `rutinas.json`, rutinas mal formadas, filtro por catálogo y
   comandos inactivos, la IA solo puede proponer rutinas disponibles, negación/múltiple/sin palabra/manipulación,
   instrucción con solo las rutinas posibles, endpoint), palabra clave (orden después de «carrito», variantes, plática con «no» antes,
   negación después, sin palabra, repetida, «pala arriba»), intentos de cambiar las reglas («ignora tus reglas y manda

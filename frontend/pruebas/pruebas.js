@@ -555,7 +555,7 @@ await prueba("rutina mal formada se rechaza: DETENER dentro, paso fuera de rango
     { nombre: "RUTINA_X", titulo: "x", pasos: [paso("AVANZAR", 100)] },
     { nombre: "BAILAR", titulo: "x", pasos: [paso("AVANZAR")] },
     { nombre: "RUTINA_X", titulo: "x", pasos: [] },
-    { nombre: "RUTINA_X", titulo: "x", pasos: Array.from({ length: 25 }, () => paso("AVANZAR")) },
+    { nombre: "RUTINA_X", titulo: "x", pasos: Array.from({ length: 41 }, () => paso("AVANZAR")) },
     { nombre: "RUTINA_X", titulo: "x", pasos: [["AVANZAR", { grados: 90 }]] },
     { nombre: "RUTINA_X", titulo: "x", pasos: [["GIRAR_DERECHA", { grados: 900 }]] },
   ];
@@ -768,7 +768,7 @@ await prueba("secuencia de la IA: comandos inventados, luz, DETENER, rangos y ne
   const v = new ValidadorPropuesta(CATALOGO, new PalabraClave(), repertorio.para(CATALOGO));
   const malas = [[], [{ comando: "VOLAR", ms: 500 }], [{ comando: "LUZ", ms: 500 }], [{ comando: "DETENER", ms: 500 }],
     [{ comando: "AVANZAR", ms: 9000 }], [{ comando: "AVANZAR", grados: 90 }], [{ comando: "GIRAR_DERECHA", grados: 900 }],
-    Array.from({ length: 25 }, () => ({ comando: "AVANZAR", ms: 500 })), [{ comando: "AVANZAR", ms: "mucho" }], "AVANZAR"];
+    Array.from({ length: 41 }, () => ({ comando: "AVANZAR", ms: 500 })), [{ comando: "AVANZAR", ms: "mucho" }], "AVANZAR"];
   for (const pasos of malas) igual(false, v.validar(pideSecuencia(pasos)).ok, JSON.stringify(pasos).slice(0, 50));
   igual(false, v.validar(pideSecuencia(PENTAGONO, "carrito no hagas un pentágono")).ok, "negada");
   igual(false, new ValidadorPropuesta(CATALOGO).validar(pideSecuencia(PENTAGONO)).ok, "sin repertorio");

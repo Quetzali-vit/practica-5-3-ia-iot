@@ -44,7 +44,7 @@ export const CONFIG = Object.freeze({
   CODIGO_SECUENCIA: "SECUENCIA",
   PASO_MIN_MS: 300,
   PASO_MAX_MS: 3500,               // el carrito se para solo a los 4 s de un mismo movimiento
-  PASOS_MAX: 24,
+  PASOS_MAX: 40,
   GRADOS_MIN: 10,
   GRADOS_MAX: 360,
   SECUENCIA_MAX_MS: 60000,
