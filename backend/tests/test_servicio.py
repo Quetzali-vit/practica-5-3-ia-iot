@@ -721,3 +721,10 @@ class TestIARealMasTolerante:
         assert p.codigo == "GIRAR_DERECHA"
         assert InterpreteVoz.girar_en_grados(propuesta(codigo="AVANZAR", transcripcion="carrito avanza 90 grados"),
                                              "avanza 90 grados").codigo == "AVANZAR"
+
+    def test_pasos_largos_de_la_ia_se_parten(self):
+        p = InterpreteVoz.partir_pasos(secuencia([{"comando": "AVANZAR", "ms": 5000}, {"comando": "AVANZAR", "ms": 5000},
+                                                  {"comando": "GIRAR_DERECHA", "grados": 90}], "carrito avanza diez segundos"))
+        assert [x.get("ms") for x in p.pasos] == [2500, 2500, 2500, 2500, None]
+        v = ValidadorPropuesta(SIN_LUZ, palabra_clave=CLAVE, rutinas=REPERTORIO.para(SIN_LUZ))
+        assert v.validar(p)[:2] == (True, CODIGO_SECUENCIA)

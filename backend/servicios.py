@@ -215,7 +215,7 @@ class InterpreteVoz:
             propuesta = propuesta.model_copy(update={"transcripcion": resultado.transcripcion_stt[:500]})
         nombres = {c.nombre for c in catalogo if c.activo}
         orden = self._clave.separar(propuesta.transcripcion)[0] if self._clave else propuesta.transcripcion
-        propuesta = self.alargar(self.girar_en_grados(propuesta, orden or ""), nombres)
+        propuesta = self.partir_pasos(self.alargar(self.girar_en_grados(propuesta, orden or ""), nombres))
 
         validador = ValidadorPropuesta(catalogo, palabra_clave=self._clave, rutinas=rutinas)
         valido, codigo, motivo, duracion = validador.validar(propuesta)
@@ -245,6 +245,23 @@ class InterpreteVoz:
         titulo = f"{codigo.replace('_', ' ').capitalize()} {duracion / 1000:g} s"
         return propuesta.model_copy(update={"codigo": CODIGO_SECUENCIA, "titulo": titulo, "duracion_ms": 700,
                                             "pasos": [{"comando": codigo, "ms": ms}] * partes})
+
+    @staticmethod
+    def partir_pasos(propuesta: PropuestaIA) -> PropuestaIA:
+        """Si la IA armó un paso más largo de lo que aguanta el carrito («avanza diez segundos» → 2 pasos de 5 s),
+        se parte en pasos iguales seguidos del mismo comando en vez de rechazar la secuencia."""
+        if propuesta.codigo != CODIGO_SECUENCIA or not isinstance(propuesta.pasos, list):
+            return propuesta
+        pasos, cambio = [], False
+        for paso in propuesta.pasos:
+            ms = paso.get("ms") if isinstance(paso, dict) else None
+            if isinstance(ms, (int, float)) and not isinstance(ms, bool) and PASO_MAX_MS < ms <= SECUENCIA_MS_MAX:
+                partes = math.ceil(ms / PASO_MAX_MS)
+                pasos += [{**paso, "ms": round(ms / partes)} for _ in range(partes)]
+                cambio = True
+            else:
+                pasos.append(paso)
+        return propuesta.model_copy(update={"pasos": pasos}) if cambio else propuesta
 
     NUMEROS = {"treinta": 30, "cuarenta y cinco": 45, "sesenta": 60, "noventa": 90, "ciento veinte": 120,
                "ciento treinta y cinco": 135, "ciento ochenta": 180, "doscientos setenta": 270, "trescientos sesenta": 360}
