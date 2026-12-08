@@ -546,7 +546,7 @@ class TestFrasesDeLaUsuaria:
 
     @pytest.mark.parametrize("frase, codigo", [
         ("carrito para adelante", "AVANZAR"), ("carrito ven", "AVANZAR"), ("carrito prende", "ENCENDER_APAGAR"),
-        ("carrito apaga el sonido", "SONIDO"), ("carrito prende la luz", "LUZ"), ("carrito hola", "RUTINA_SALUDAR"),
+        ("carrito apaga el sonido", "SONIDO"), ("carrito hola", "RUTINA_SALUDAR"),
     ])
     def test_propuestas_correctas_se_aceptan(self, frase, codigo):
         ok, c, motivo, _ = self.v.validar(propuesta(transcripcion=frase, codigo=codigo))
@@ -559,7 +559,7 @@ class TestFrasesDeLaUsuaria:
     def test_instruccion_tiene_los_sinonimos(self):
         texto = ConstructorInstruccion(CLAVE).construir(CATALOGO, REPERTORIO.para(CATALOGO))
         for pista in ("para adelante", "ven", "no te muevas", "apaga el sonido=SONIDO", "SIN decir qué", "hola",
-                      "INTUYE", "pa trás", "MÁS PROBABLE"):
+                      "INTUYE", "pa trás", "ARMA el plan", "SECUENCIA"):
             assert pista in texto, pista
 
     def test_saludar_solo_mueve_la_cabina(self):
@@ -567,3 +567,95 @@ class TestFrasesDeLaUsuaria:
         saludar = saludar or next(r for r in REPERTORIO.lista if r.nombre == "RUTINA_SALUDAR")
         assert [p[0] if isinstance(p, (list, tuple)) else p.comando for p in saludar.pasos] == ["CABINA_DERECHA", "CABINA_IZQUIERDA"]
         assert "hola" in saludar.frases
+
+
+# ============================================================ la IA arma secuencias (07/12/2026)
+from schemas import CODIGO_SECUENCIA, Paso, PasoInvalido, leer_pasos  # noqa: E402
+
+SIN_LUZ = [c for c in CATALOGO if c.nombre != "LUZ"]
+
+
+def secuencia(pasos, transcripcion="carrito haz un pentágono", **cambios):
+    return propuesta(transcripcion=transcripcion, codigo=CODIGO_SECUENCIA, titulo="Pentágono", pasos=pasos, **cambios)
+
+
+PENTAGONO = [{"comando": "AVANZAR", "ms": 1500}, {"comando": "GIRAR_DERECHA", "grados": 72}] * 5
+
+
+class TestSecuencias:
+    v = ValidadorPropuesta(SIN_LUZ, palabra_clave=CLAVE, rutinas=REPERTORIO.para(SIN_LUZ))
+
+    def test_acepta_lo_que_arma_la_ia(self):
+        ok, codigo, motivo, _ = self.v.validar(secuencia(PENTAGONO))
+        assert ok and codigo == CODIGO_SECUENCIA, motivo
+        assert self.v.pasos_de(secuencia(PENTAGONO))[:2] == PENTAGONO[:2]
+
+    def test_varias_acciones_seguidas_valen_en_secuencia(self):
+        pasos = [{"comando": "AVANZAR", "ms": 1000}, {"comando": "GIRAR_DERECHA", "grados": 90}]
+        ok, _, motivo, _ = self.v.validar(secuencia(pasos, "carrito avanza y luego gira a la derecha"))
+        assert ok, motivo
+
+    @pytest.mark.parametrize("pasos, pista", [
+        ([], "entre 1"),
+        ([{"comando": "DETENER", "ms": 500}], "DETENER"),
+        ([{"comando": "VOLAR", "ms": 500}], "VOLAR"),
+        ([{"comando": "LUZ", "ms": 500}], "LUZ"),
+        ([{"comando": "AVANZAR", "ms": 9000}], "fuera de"),
+        ([{"comando": "AVANZAR", "grados": 90}], "solo los giros"),
+        ([{"comando": "GIRAR_DERECHA", "grados": 900}], "fuera de"),
+        ([{"comando": "AVANZAR", "ms": 1000, "grados": 5}], "uno de los dos"),
+        ([{"comando": "AVANZAR", "ms": 3000}] * 25, "entre 1"),
+        ([{"comando": "AVANZAR", "ms": 3500}] * 12, "dura más"),
+        ([{"comando": "AVANZAR", "ms": "mucho"}], "número"),
+        ([{"comando": "AVANZAR", "ruta": "/x"}], "mal formado"),
+    ])
+    def test_rechaza_secuencias_malas(self, pasos, pista):
+        ok, codigo, motivo, _ = self.v.validar(secuencia(pasos))
+        assert not ok and codigo is None and pista in motivo, motivo
+
+    def test_negacion_al_inicio_se_rechaza(self):
+        assert not self.v.validar(secuencia(PENTAGONO, "carrito no hagas un pentágono"))[0]
+
+    def test_grados_con_decimales_se_redondean(self):
+        assert Paso.leer({"comando": "GIRAR_IZQUIERDA", "grados": 72.0}).grados == 72
+        with pytest.raises(PasoInvalido):
+            Paso.leer({"comando": "GIRAR_IZQUIERDA", "grados": True})
+
+    def test_rutinas_fijas_usan_el_mismo_formato(self):
+        cuadrado = REPERTORIO.buscar("RUTINA_CUADRADO")
+        assert [p.grados for p in cuadrado.pasos if p.grados] == [90, 90, 90, 90]
+        assert [p.grados for p in REPERTORIO.buscar("RUTINA_TRIANGULO").pasos if p.grados] == [120, 120, 120]
+        assert leer_pasos([["GIRAR_DERECHA", {"grados": 90}], ["AVANZAR", 1500]])[0].grados == 90
+
+    def test_ninguna_rutina_usa_la_luz(self):
+        assert all("LUZ" not in r.requiere for r in REPERTORIO)
+        assert len(REPERTORIO.para(SIN_LUZ)) == len(REPERTORIO)
+
+    def test_motivo_de_la_ia_llega_a_la_persona(self):
+        ok, _, motivo, _ = self.v.validar(propuesta(valido=False, codigo=None, transcripcion="carrito vuela",
+                                                    motivo="No puedo volar: solo avanzo, giro y muevo la pala."))
+        assert not ok and "volar" in motivo
+
+    def test_la_luz_no_esta_disponible(self):
+        for codigo in ("LUZ", "ENCENDER_APAGAR"):
+            ok, _, motivo, _ = self.v.validar(propuesta(transcripcion="carrito prende la luz", codigo=codigo))
+            assert not ok and "no está disponible" in motivo
+
+    def test_instruccion_sin_luz_y_con_ejemplo_de_secuencia(self):
+        texto = ConstructorInstruccion(CLAVE).construir(SIN_LUZ, REPERTORIO.para(SIN_LUZ))
+        assert "- LUZ" not in texto and "=LUZ" not in texto
+        assert '"codigo":"SECUENCIA"' in texto and "pentágono 72" in texto
+
+    def test_endpoint_devuelve_los_pasos(self, cliente):
+        ProveedorFalso.respuesta = json.dumps({"valido": True, "transcripcion": "carrito haz un pentágono",
+                                               "codigo": "SECUENCIA", "duracion_ms": 700, "titulo": "Pentágono",
+                                               "pasos": PENTAGONO, "motivo": None})
+        cuerpo = pedir(cliente, {"texto": "carrito haz un pentágono"}).json()
+        assert cuerpo["valido"] and cuerpo["codigo"] == "SECUENCIA" and cuerpo["titulo"] == "Pentágono"
+        assert cuerpo["pasos"][1] == {"comando": "GIRAR_DERECHA", "grados": 72}
+
+    def test_endpoint_quita_la_luz_del_catalogo(self, cliente):
+        ProveedorFalso.respuesta = json.dumps({"valido": True, "transcripcion": "carrito prende la luz",
+                                               "codigo": "LUZ", "duracion_ms": 700})
+        cuerpo = pedir(cliente, {"texto": "carrito prende la luz"}).json()
+        assert not cuerpo["valido"] and "no está disponible" in cuerpo["motivo"]

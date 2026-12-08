@@ -67,7 +67,7 @@ export class GuardiaTexto {
 
   // Si la orden nombra un objeto, el código debe ser de ese objeto (DETENER siempre vale). Igual que el backend.
   static OBJETOS = [
-    [["luz", "luces", "foco"], ["LUZ"]],
+    [["luz", "luces", "foco", "focos", "faros", "lampara"], ["LUZ"]],
     [["claxon", "bocina", "sonido", "pita"], ["SONIDO"]],
     [["cabina"], ["CABINA_DERECHA", "CABINA_IZQUIERDA"]],
     [["brazo", "pala"], ["SUBIR_BRAZO", "BAJAR_BRAZO", "RETROCEDER_GIRO_IZQ_PALA", "AVANZAR_GIRO_IZQ_PALA"]],
@@ -82,6 +82,21 @@ export class GuardiaTexto {
       if (nombrado && !codigos.includes(codigo)) return nombrado;
     }
     return null;
+  }
+
+  /** Objeto nombrado que este vehículo no tiene por voz (p. ej. la luz). Igual que el backend. */
+  static noDisponible(orden, nombres) {
+    const palabras = new Set(normalizar(orden).split(" "));
+    for (const [objetos, codigos] of GuardiaTexto.OBJETOS) {
+      const nombrado = objetos.find((o) => palabras.has(o));
+      if (nombrado && !codigos.some((c) => nombres.has(c))) return nombrado;
+    }
+    return null;
+  }
+
+  /** En una secuencia solo cuenta la negación al inicio («no avances»); más adelante puede ser parte del plan. */
+  static negadaAlInicio(texto) {
+    return GuardiaTexto.NEGACIONES.has(normalizar(texto).split(" ")[0]);
   }
 
   static negada(texto) {
@@ -177,8 +192,11 @@ export class ValidadorPropuesta {
     // La palabra clave se revisa sin confiar en la IA; negación y varias órdenes, solo en la orden
     const { orden, motivo } = this.#clave.separar(transcripcion);
     if (orden === null) return rechazo(motivo, transcripcion);
+    const ajeno = GuardiaTexto.noDisponible(orden, new Set(this.#catalogo.map((c) => c.nombre)));
+    if (ajeno) return rechazo(`«${ajeno}» no está disponible en el control por voz`, transcripcion);
     if (!valido) return rechazo(json.motivo || "No es una orden válida del catálogo", transcripcion);
     if (!codigo || !ValidadorPropuesta.PATRON.test(codigo)) return rechazo("Código con formato no permitido", transcripcion);
+    if (codigo === CONFIG.CODIGO_SECUENCIA) return this.#secuencia(json, transcripcion, orden, rechazo);
     const comando = this.#catalogo.find((c) => c.nombre === codigo);
     // Una rutina solo vale si está en el repertorio filtrado para el catálogo REAL de este vehículo
     const rutina = comando ? null : this.#rutinas?.buscar(codigo) ?? null;
@@ -195,6 +213,20 @@ export class ValidadorPropuesta {
     if (!esDetener && GuardiaTexto.multiple(orden)) return rechazo("Pide varias acciones a la vez: di una sola", transcripcion);
     if (rutina) return { ok: true, motivo: "", comando: null, rutina, duracionMs: rutina.duracionMs, transcripcion, orden };
     return { ok: true, motivo: "", comando: { codigo: comando.codigo, nombre: comando.nombre }, rutina: null, duracionMs: duracion, transcripcion, orden };
+  }
+
+  /** Lo que armó la IA: se revisa paso por paso contra el catálogo real (la IA no se cree). */
+  #secuencia(json, transcripcion, orden, rechazo) {
+    if (!this.#rutinas?.improvisada) return rechazo("Las secuencias no están disponibles (faltan las rutinas)", transcripcion);
+    let rutina;
+    try {
+      rutina = this.#rutinas.improvisada({ titulo: json.titulo, pasos: json.pasos }, this.#catalogo);
+    } catch (error) {
+      return rechazo(`La secuencia de la IA no es válida: ${error.message}`, transcripcion);
+    }
+    if (GuardiaTexto.manipulacion(transcripcion)) return rechazo("La frase intenta cambiar las reglas", transcripcion);
+    if (GuardiaTexto.negadaAlInicio(orden)) return rechazo("La orden tiene una negación", transcripcion);
+    return { ok: true, motivo: "", comando: null, rutina, duracionMs: rutina.duracionMs, transcripcion, orden };
   }
 }
 
@@ -448,7 +480,8 @@ export class CommandController {
    */
   async #ejecutarRutina(rutina) {
     const id = ++this.#secuencia;
-    const total = rutina.pasos.length;
+    const pasos = rutina.pasos;  // con la calibración del momento de confirmar
+    const total = pasos.length;
     this.#activo = { id, comando: null, rutina, tipo: "rutina", duracionMs: rutina.duracionMs, pulso: null, paso: 0, soltar: null };
     const adaptador = this.#modo === "real" ? this.#real : this.#simulado;
     const vigente = () => this.#activo?.id === id && id > this.#ultimoStop;
@@ -457,7 +490,7 @@ export class CommandController {
     this.#onRegistro("info", `Rutina ${rutina.titulo}: ${total} pasos · ${rutina.duracionMs} ms`);
 
     for (let i = 0; i < total; i++) {
-      const paso = rutina.pasos[i];
+      const paso = pasos[i];
       const fila = this.#catalogo.find((c) => c.nombre === paso.comando && c.activo !== false);
       if (!fila) {
         this.#activo = null;
@@ -497,10 +530,22 @@ export class CommandController {
       this.#activo.pulso = null;
       this.#activo.soltar = null;
 
-      const siguiente = rutina.pasos[i + 1];
-      if (esMovimiento(comando.nombre) && siguiente && !esMovimiento(siguiente.comando)) {
-        await this.#enviarStop("rutina");  // que la luz o el sonido no ocurran con un motor en marcha
+      const siguiente = pasos[i + 1];
+      // Antes de una función (sonido) o de OTRO movimiento: DETENER, y entre movimientos una pausa
+      // corta para que el carrito no siga de largo (así las esquinas del cuadrado salen limpias).
+      // Un mismo movimiento partido en varios pasos sigue sin parar.
+      if (esMovimiento(comando.nombre) && siguiente && siguiente.comando !== comando.nombre) {
+        await this.#enviarStop("rutina");
         if (!vigente()) return { ok: false, motivo: "detenida", pasos: enviados };
+        if (esMovimiento(siguiente.comando)) {
+          await new Promise((soltar) => {
+            this.#activo.soltar = soltar;
+            this.#activo.pulso = this.#programar(soltar, CONFIG.PAUSA_ENTRE_MOVIMIENTOS_MS);
+          });
+          if (!vigente()) return { ok: false, motivo: "detenida", pasos: enviados };
+          this.#activo.pulso = null;
+          this.#activo.soltar = null;
+        }
       }
     }
 

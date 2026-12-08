@@ -1,14 +1,13 @@
 {
-  "version": 1,
-  "nota": "Rutinas fijas: secuencias de comandos del catálogo real. La IA solo elige el NOMBRE; los pasos están aquí. Cada paso: [comando, ms]. Movimiento: ms = duración del pulso (300-1000). Función (LUZ, SONIDO): ms = pausa después. Al terminar o al cortar se envía DETENER. Giro de 90° ≈ 700 ms (calibrar con el carrito real).",
+  "version": 2,
+  "nota": "Rutinas fijas: secuencias de comandos del catálogo real. La IA elige el NOMBRE; los pasos están aquí (para lo que no está aquí, la IA arma una SECUENCIA con el mismo formato). Cada paso: [comando, ms] (300-3500) o, en GIRAR_IZQUIERDA/GIRAR_DERECHA, [comando, {\"grados\": N}]. Los grados se pasan a ms con la calibración de la página (Ajustes → «Tiempo para girar 90°»). Entre movimientos distintos se manda DETENER y una pausa corta; al terminar o al cortar, DETENER.",
   "rutinas": [
     {
       "nombre": "RUTINA_BAILAR",
       "titulo": "Bailar",
       "descripcion": "Se mueve de izquierda a derecha, mueve la cabina y el brazo",
       "frases": ["baila", "ponte a bailar", "échate un baile", "muévete al ritmo"],
-      "pasos": [["GIRAR_IZQUIERDA", 500], ["GIRAR_DERECHA", 500], ["GIRAR_IZQUIERDA", 500], ["GIRAR_DERECHA", 500],
-                ["CABINA_IZQUIERDA", 500], ["CABINA_DERECHA", 500], ["SUBIR_BRAZO", 400], ["BAJAR_BRAZO", 400]]
+      "pasos": [["GIRAR_IZQUIERDA", 500], ["GIRAR_DERECHA", 500], ["GIRAR_IZQUIERDA", 500], ["GIRAR_DERECHA", 500], ["CABINA_IZQUIERDA", 500], ["CABINA_DERECHA", 500], ["SUBIR_BRAZO", 400], ["BAJAR_BRAZO", 400]]
     },
     {
       "nombre": "RUTINA_SALUDAR",
@@ -22,47 +21,42 @@
       "titulo": "Hacer un cuadrado",
       "descripcion": "Avanza y gira 90° a la derecha cuatro veces",
       "frases": ["haz un cuadrado", "dibuja un cuadrado", "recorre un cuadrado", "camina en cuadrado"],
-      "pasos": [["AVANZAR", 1000], ["GIRAR_DERECHA", 700], ["AVANZAR", 1000], ["GIRAR_DERECHA", 700],
-                ["AVANZAR", 1000], ["GIRAR_DERECHA", 700], ["AVANZAR", 1000], ["GIRAR_DERECHA", 700]]
+      "pasos": [["AVANZAR", 1500], ["GIRAR_DERECHA", {"grados": 90}], ["AVANZAR", 1500], ["GIRAR_DERECHA", {"grados": 90}], ["AVANZAR", 1500], ["GIRAR_DERECHA", {"grados": 90}], ["AVANZAR", 1500], ["GIRAR_DERECHA", {"grados": 90}]]
     },
     {
       "nombre": "RUTINA_TRIANGULO",
       "titulo": "Hacer un triángulo",
       "descripcion": "Avanza y gira 120° a la derecha tres veces",
       "frases": ["haz un triángulo", "dibuja un triángulo", "recorre un triángulo"],
-      "pasos": [["AVANZAR", 1000], ["GIRAR_DERECHA", 930], ["AVANZAR", 1000], ["GIRAR_DERECHA", 930],
-                ["AVANZAR", 1000], ["GIRAR_DERECHA", 930]]
+      "pasos": [["AVANZAR", 1500], ["GIRAR_DERECHA", {"grados": 120}], ["AVANZAR", 1500], ["GIRAR_DERECHA", {"grados": 120}], ["AVANZAR", 1500], ["GIRAR_DERECHA", {"grados": 120}]]
     },
     {
       "nombre": "RUTINA_VUELTA",
       "titulo": "Dar una vuelta completa",
       "descripcion": "Gira sobre sí mismo 360°",
       "frases": ["da una vuelta", "gira en círculo", "da un giro completo", "date la vuelta completa"],
-      "pasos": [["GIRAR_DERECHA", 700], ["GIRAR_DERECHA", 700], ["GIRAR_DERECHA", 700], ["GIRAR_DERECHA", 700]]
+      "pasos": [["GIRAR_DERECHA", {"grados": 360}]]
     },
     {
       "nombre": "RUTINA_ZIGZAG",
       "titulo": "Zigzag",
-      "descripcion": "Avanza alternando pequeños giros a la izquierda y a la derecha",
+      "descripcion": "Avanza en zigzag: 45° a un lado y 90° al otro",
       "frases": ["haz zigzag", "avanza en zigzag", "ve en zigzag"],
-      "pasos": [["AVANZAR", 600], ["GIRAR_IZQUIERDA", 400], ["AVANZAR", 600], ["GIRAR_DERECHA", 400],
-                ["AVANZAR", 600], ["GIRAR_IZQUIERDA", 400], ["AVANZAR", 600], ["GIRAR_DERECHA", 400]]
+      "pasos": [["GIRAR_IZQUIERDA", {"grados": 45}], ["AVANZAR", 1000], ["GIRAR_DERECHA", {"grados": 90}], ["AVANZAR", 1000], ["GIRAR_IZQUIERDA", {"grados": 90}], ["AVANZAR", 1000], ["GIRAR_DERECHA", {"grados": 90}], ["AVANZAR", 1000], ["GIRAR_IZQUIERDA", {"grados": 45}]]
     },
     {
       "nombre": "RUTINA_IR_Y_VOLVER",
       "titulo": "Ir y volver",
       "descripcion": "Avanza, da media vuelta y regresa al punto de inicio",
       "frases": ["ve y regresa", "ve y vuelve", "patrulla", "da una ronda"],
-      "pasos": [["AVANZAR", 1000], ["AVANZAR", 1000], ["GIRAR_DERECHA", 700], ["GIRAR_DERECHA", 700],
-                ["AVANZAR", 1000], ["AVANZAR", 1000], ["GIRAR_DERECHA", 700], ["GIRAR_DERECHA", 700]]
+      "pasos": [["AVANZAR", 2000], ["GIRAR_DERECHA", {"grados": 180}], ["AVANZAR", 2000], ["GIRAR_DERECHA", {"grados": 180}]]
     },
     {
       "nombre": "RUTINA_EXCAVAR",
       "titulo": "Excavar",
       "descripcion": "Baja la pala, avanza, la sube, gira la cabina, vacía y regresa",
       "frases": ["excava", "cava un hoyo", "ponte a trabajar", "haz un hoyo"],
-      "pasos": [["BAJAR_BRAZO", 800], ["AVANZAR", 400], ["SUBIR_BRAZO", 800], ["CABINA_DERECHA", 700],
-                ["BAJAR_BRAZO", 400], ["SUBIR_BRAZO", 400], ["CABINA_IZQUIERDA", 700]]
+      "pasos": [["BAJAR_BRAZO", 800], ["AVANZAR", 400], ["SUBIR_BRAZO", 800], ["CABINA_DERECHA", 700], ["BAJAR_BRAZO", 400], ["SUBIR_BRAZO", 400], ["CABINA_IZQUIERDA", 700]]
     },
     {
       "nombre": "RUTINA_ASENTIR",
@@ -74,25 +68,23 @@
     {
       "nombre": "RUTINA_FIESTA",
       "titulo": "Fiesta",
-      "descripcion": "Luces, claxon y movimientos de cabina y pala",
+      "descripcion": "Claxon y movimientos de cabina y pala",
       "frases": ["celebra", "haz una fiesta", "festeja", "echa relajo"],
-      "pasos": [["LUZ", 300], ["SONIDO", 300], ["CABINA_DERECHA", 500], ["CABINA_IZQUIERDA", 500],
-                ["SUBIR_BRAZO", 500], ["BAJAR_BRAZO", 500], ["SONIDO", 300], ["LUZ", 300]]
+      "pasos": [["SONIDO", 300], ["CABINA_DERECHA", 500], ["CABINA_IZQUIERDA", 500], ["SUBIR_BRAZO", 500], ["BAJAR_BRAZO", 500], ["SONIDO", 300]]
     },
     {
       "nombre": "RUTINA_ESTIRARSE",
       "titulo": "Estirarse",
       "descripcion": "Levanta la pala y gira la cabina de un lado a otro, como estirándose",
       "frases": ["estírate", "despierta", "despiértate"],
-      "pasos": [["SUBIR_BRAZO", 1000], ["CABINA_DERECHA", 600], ["CABINA_IZQUIERDA", 1000], ["CABINA_DERECHA", 400],
-                ["BAJAR_BRAZO", 1000]]
+      "pasos": [["SUBIR_BRAZO", 1000], ["CABINA_DERECHA", 600], ["CABINA_IZQUIERDA", 1000], ["CABINA_DERECHA", 400], ["BAJAR_BRAZO", 1000]]
     },
     {
       "nombre": "RUTINA_LLAMAR_ATENCION",
       "titulo": "Llamar la atención",
-      "descripcion": "Parpadea la luz y toca el claxon, sin moverse",
+      "descripcion": "Toca el claxon y mueve la pala, sin avanzar",
       "frases": ["llama la atención", "haz ruido", "pide ayuda", "alerta"],
-      "pasos": [["SONIDO", 400], ["LUZ", 400], ["LUZ", 400], ["SONIDO", 400], ["LUZ", 400], ["LUZ", 400]]
+      "pasos": [["SONIDO", 400], ["SUBIR_BRAZO", 400], ["BAJAR_BRAZO", 400], ["SONIDO", 400]]
     }
   ]
 }

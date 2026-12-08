@@ -1,9 +1,10 @@
 """Rutinas fijas (bailar, saludar, cuadrado…) compartidas con el navegador.
 
 La fuente es `frontend/rutinas.json` (la misma que usa la página), así no hay dos listas que
-se desincronicen. La IA solo puede proponer el NOMBRE de una rutina; los pasos están fijos en
-el archivo y solo se ofrecen las rutinas cuyos comandos existen en el catálogo real del
-vehículo. Aquí no se ejecuta nada: el navegador ejecuta, con confirmación y DETENER.
+se desincronicen. La IA propone el NOMBRE de una rutina (sus pasos están fijos en el archivo)
+o arma una SECUENCIA nueva con el mismo formato de pasos (schemas.Paso). Solo se ofrecen las
+rutinas cuyos comandos existen en el catálogo real del vehículo. Aquí no se ejecuta nada: el
+navegador ejecuta, con confirmación y DETENER.
 """
 
 from __future__ import annotations
@@ -14,25 +15,16 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from schemas import ComandoCatalogo
+from schemas import ComandoCatalogo, Paso, PasoInvalido, leer_pasos
 
 RUTA_POR_DEFECTO = Path(__file__).resolve().parent.parent / "frontend" / "rutinas.json"
 PATRON_RUTINA = re.compile(r"^RUTINA_[A-Z0-9_]{2,50}$")
-PASO_MIN_MS, PASO_MAX_MS = 300, 1000
-DURACION_TOTAL_MAX_MS = 15000
-PASOS_MAX = 12
 
 registro = logging.getLogger("voz-iot")
 
 
 class RutinaInvalida(ValueError):
     """El archivo de rutinas tiene una rutina mal formada (se ignora esa rutina)."""
-
-
-@dataclass(frozen=True)
-class Paso:
-    comando: str
-    ms: int
 
 
 @dataclass(frozen=True)
@@ -48,27 +40,18 @@ class Rutina:
         nombre = str(datos.get("nombre", ""))
         if not PATRON_RUTINA.fullmatch(nombre):
             raise RutinaInvalida(f"Nombre de rutina no permitido: {nombre!r}")
-        pasos = []
-        for crudo in datos.get("pasos", []):
-            if not (isinstance(crudo, list) and len(crudo) == 2 and isinstance(crudo[0], str) and isinstance(crudo[1], int)):
-                raise RutinaInvalida(f"{nombre}: paso mal formado {crudo!r}")
-            if not PASO_MIN_MS <= crudo[1] <= PASO_MAX_MS:
-                raise RutinaInvalida(f"{nombre}: {crudo[1]} ms fuera de {PASO_MIN_MS}-{PASO_MAX_MS}")
-            pasos.append(Paso(crudo[0], crudo[1]))
-        if not 1 <= len(pasos) <= PASOS_MAX:
-            raise RutinaInvalida(f"{nombre}: debe tener entre 1 y {PASOS_MAX} pasos")
-        rutina = cls(nombre=nombre, titulo=str(datos.get("titulo", nombre)),
-                     descripcion=str(datos.get("descripcion", "")),
-                     frases=tuple(str(f) for f in datos.get("frases", [])), pasos=tuple(pasos))
-        if rutina.duracion_ms > DURACION_TOTAL_MAX_MS:
-            raise RutinaInvalida(f"{nombre}: dura más de {DURACION_TOTAL_MAX_MS} ms")
-        if any(p.comando == "DETENER" for p in rutina.pasos):
-            raise RutinaInvalida(f"{nombre}: DETENER no va dentro de la rutina (se envía al final siempre)")
-        return rutina
+        try:
+            pasos = leer_pasos(datos.get("pasos"))
+        except PasoInvalido as error:
+            raise RutinaInvalida(f"{nombre}: {error}") from error
+        return cls(nombre=nombre, titulo=str(datos.get("titulo", nombre)),
+                   descripcion=str(datos.get("descripcion", "")),
+                   frases=tuple(str(f) for f in datos.get("frases", [])), pasos=pasos)
 
     @property
     def duracion_ms(self) -> int:
-        return sum(p.ms for p in self.pasos)
+        """Solo los pasos en ms (los giros en grados dependen de la calibración del navegador)."""
+        return sum(p.ms or 0 for p in self.pasos)
 
     @property
     def requiere(self) -> set[str]:

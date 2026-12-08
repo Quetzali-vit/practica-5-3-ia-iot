@@ -9,7 +9,7 @@ import { AudioManager, ConvertidorWav, ErrorAudio, RevisorGrabacion } from "./au
 import { ClienteServicioVoz, ErrorIA, InterpreteLocal, SelectorInterprete } from "./ai-client.js";
 import { AdaptadorComandosRest, CommandController, ESTADOS, PalabraClave } from "./command-controller.js";
 import { EscuchaContinua, InterpreteDeEscucha } from "./escucha.js";
-import { RepertorioRutinas } from "./rutinas.js";
+import { Calibracion, RepertorioRutinas } from "./rutinas.js";
 import { Ui } from "./ui.js";
 
 class Preferencias {
@@ -64,6 +64,7 @@ class App {
     this.#vozUrl = prefs.vozUrl || CONFIG.VOZ_URL_POR_DEFECTO;
     this.#quiereVoz = prefs.vozEncendida !== false;
     this.#quiereEscucha = prefs.escucha !== false;
+    if (prefs.giro90 !== undefined) Calibracion.fijar(prefs.giro90);
 
     this.#ws = new WsClient({ onEstado: (e, d) => this.#alEstadoWs(e, d), onEvento: (e) => this.#alEventoWs(e) });
     this.#audio = new AudioManager({ onNivel: (onda) => this.#ui.onda(onda), onTiempo: (ms) => this.#ui.tiempo(ms) });
@@ -101,10 +102,12 @@ class App {
       texto: (t) => this.#interpretarTexto(t),
       detener: (fuente) => this.#detener(fuente),
       vozUrl: (url) => this.#guardarVozUrl(url),
+      giro90: (ms) => this.#guardarGiro90(ms),
       reconectar: () => this.#ws.reconectar(),
     });
     this.#ui.llenarProveedores(CONFIG.PROVEEDORES, this.#proveedor);
     this.#ui.vozUrl(this.#vozUrl);
+    this.#ui.giro90(Calibracion.msPor90);
     this.#ui.onda(new Float32Array(0));
     if (["local", "real"].includes(Preferencias.leer().modo)) this.#control.cambiarModo(Preferencias.leer().modo);
     this.#pintar(this.#control.instantanea());
@@ -185,7 +188,8 @@ class App {
     this.#idVehiculo = id;
     Preferencias.guardar({ idVehiculo: id });
     try {
-      this.#catalogo = await this.#api.catalogo(id);
+      // La luz no funciona en el carrito: no se ofrece por voz (ni se muestra)
+      this.#catalogo = (await this.#api.catalogo(id)).filter((c) => !CONFIG.COMANDOS_SIN_VOZ.includes(c.nombre));
       this.#control.catalogo = this.#catalogo;
       this.#ui.catalogo(this.#catalogo, `· vehículo ${id} · GET /vehiculos/${id}/comandos`);
       this.#mostrarRutinas();
@@ -339,7 +343,7 @@ class App {
     if (r.ok) {
       const p = this.#control.propuesta;
       this.#ui.etapa("propuesta", "espera", p.rutina
-        ? `Rutina ${p.rutina.titulo} (${p.rutina.nombre}) → ${App.#pasosLegibles(p.rutina)} · ${p.duracionMs} ms + DETENER · ${latencias}`
+        ? `${p.rutina.improvisada ? "La IA armó" : "Rutina"} «${p.rutina.titulo}» → ${p.rutina.describir()} · ${(p.duracionMs / 1000).toFixed(1)} s + DETENER · ${latencias}`
         : `${nombreLegible(p.comando.nombre)} → código real ${p.comando.codigo} (${p.comando.nombre}) · ${p.tipo} · ${p.duracionMs} ms · ${latencias}`);
       this.#ui.registro("info", `Latencia: ${latencias}`);
       this.#ui.enfocarConfirmar();
@@ -414,7 +418,7 @@ class App {
   /** Una confirmación, varios pasos: el progreso sale en el registro y en la etapa HTTP. */
   async #confirmarRutina(propuesta, real) {
     const { rutina } = propuesta;
-    this.#ui.etapa("propuesta", "ok", `Confirmada la rutina ${rutina.titulo}: ${rutina.pasos.length} pasos (di «${CONFIG.PALABRA_CLAVE}, alto» para cortarla)`);
+    this.#ui.etapa("propuesta", "ok", `Confirmado «${rutina.titulo}»: ${rutina.pasos.length} pasos (di «${CONFIG.PALABRA_CLAVE}, alto» para cortarla)`);
     this.#ui.etapa("http", "espera", real ? `POST /vehiculos/${this.#idVehiculo}/movimientos × ${rutina.pasos.length} pasos…` : "Modo local: no se envía");
     this.#ui.etapa("wss", real ? "espera" : "vacio", real ? "Un evento por paso (ver registro)" : "No aplica en modo local");
     const t0 = performance.now();
@@ -429,10 +433,6 @@ class App {
     }
     this.#ui.etapa("http", "ok", `${real ? "Rutina enviada" : "Rutina simulada (nada salió a la red)"}: ${hechos} pasos + DETENER · ${ms} ms`);
     if (real) this.#ui.etapa("wss", "ok", "Eventos de cada paso en el registro");
-  }
-
-  static #pasosLegibles(rutina) {
-    return rutina.pasos.map((p) => `${nombreLegible(p.comando)} ${p.ms}`).join(" → ");
   }
 
   async #cargarRutinas() {
@@ -534,6 +534,18 @@ class App {
     const ia = await this.#voz.comprobar();
     const textos = { en_linea: ["ok", "En línea"], no_desplegado: ["error", "No desplegado"], sin_conexion: ["error", "Sin conexión"] };
     this.#ui.indicador("ia", ...textos[ia]);
+  }
+
+  /** Calibración: cuánto tarda el carrito en girar 90°. Cambia cómo se convierten los grados a tiempo. */
+  #guardarGiro90(ms) {
+    if (!Calibracion.fijar(ms)) {
+      this.#ui.registro("error", `El tiempo de giro debe estar entre ${CONFIG.GIRO_90_MS_MIN} y ${CONFIG.GIRO_90_MS_MAX} ms`);
+      this.#ui.giro90(Calibracion.msPor90);
+      return;
+    }
+    Preferencias.guardar({ giro90: Calibracion.msPor90 });
+    this.#ui.registro("info", `Giro de 90° = ${Calibracion.msPor90} ms (cuadrado, triángulo y giros en grados usan este tiempo)`);
+    this.#mostrarRutinas();
   }
 
   #guardarVozUrl(url) {

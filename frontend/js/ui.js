@@ -12,7 +12,7 @@ export class Ui {
     GIRAR_DERECHA: "da vuelta a la derecha", SUBIR_BRAZO: "pala arriba", BAJAR_BRAZO: "pala abajo",
     CABINA_DERECHA: "gira la cabina a la derecha", CABINA_IZQUIERDA: "cabina a la izquierda",
     DETENER: "alto", ENCENDER_APAGAR: "enciéndete", SONIDO: "toca la bocina",
-    LUZ: "prende la luz", AVANZAR_GIRO_IZQUIERDA: "avanza girando a la izquierda",
+    AVANZAR_GIRO_IZQUIERDA: "avanza girando a la izquierda",
   };
 
   static ejemplo(nombre) {
@@ -51,6 +51,10 @@ export class Ui {
     $("#form-ajustes").addEventListener("submit", (e) => {
       e.preventDefault();
       h.vozUrl($("#voz-url").value.trim());
+    });
+    $("#form-giro").addEventListener("submit", (e) => {
+      e.preventDefault();
+      h.giro90($("#giro-90").valueAsNumber);
     });
     $("#btn-reconectar").addEventListener("click", () => h.reconectar());
     document.addEventListener("keydown", (e) => {
@@ -99,6 +103,10 @@ export class Ui {
     $("#voz-url").value = url;
   }
 
+  giro90(ms) {
+    $("#giro-90").value = String(ms);
+  }
+
   // ------------------------------------------------------------------ indicadores
   /** @param {"api"|"rds"|"wss"|"ia"} nombre @param {"ok"|"aviso"|"error"|"sin_verificar"} estado */
   indicador(nombre, estado, texto) {
@@ -136,7 +144,7 @@ export class Ui {
     $("#caja-confirmar").hidden = !conPropuesta;
     const simulado = s.modo === "local" ? " · simulado" : "";
     $("#btn-confirmar").textContent = !conPropuesta ? "Confirmar"
-      : s.propuesta.rutina ? `Confirmar rutina ${s.propuesta.rutina.titulo} (${s.propuesta.rutina.pasos.length} pasos)${simulado}`
+      : s.propuesta.rutina ? `Confirmar ${s.propuesta.rutina.improvisada ? "" : "rutina "}${s.propuesta.rutina.titulo} (${s.propuesta.rutina.base.length} pasos)${simulado}`
         : `Confirmar ${nombreLegible(s.propuesta.comando.nombre)} (${s.propuesta.comando.codigo})${simulado}`;
     $("#grabacion-estado").textContent = s.estado === ESTADOS.GRABANDO ? "● Grabando (máx. 8 s)"
       : c.escucha ? `Escucha continua: di «${CONFIG.PALABRA_CLAVE || "…"}, …»` : "Micrófono apagado";
@@ -239,8 +247,7 @@ export class Ui {
     cuerpo.replaceChildren(...lista.map((r) => {
       const fila = document.createElement("tr");
       const frase = r.frases[0] ? (CONFIG.PALABRA_CLAVE ? `«${CONFIG.PALABRA_CLAVE}, ${r.frases[0]}»` : `«${r.frases[0]}»`) : "—";
-      const pasos = r.pasos.map((p) => nombreLegible(p.comando)).join(" → ");
-      for (const texto of [r.titulo, frase, `${r.pasos.length}: ${pasos}`, `${(r.duracionMs / 1000).toFixed(1)} s`]) {
+      for (const texto of [r.titulo, frase, `${r.base.length}: ${r.describir()}`, `${(r.duracionMs / 1000).toFixed(1)} s`]) {
         const celda = document.createElement("td");
         celda.textContent = texto;
         fila.append(celda);

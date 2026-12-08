@@ -98,8 +98,9 @@ export class ClienteServicioVoz {
 export class InterpreteLocal {
   // Objetos que el catálogo NO maneja: si la frase los nombra, no se adivina otro comando
   // ("pala" solo cuenta como el brazo con arriba/abajo/sube/baja: "pala arriba")
-  static AJENOS = /\b(cuchara|volumen|musica|puerta|radio)\b|\b(abre|abrir|cierra|cerrar)\b.*\bpala\b/;
-  static OTRO_OBJETO = /\b(luz|luces|foco|sonido|bocina|claxon)\b/;
+  // La luz no funciona en el carrito: se trata como algo que no tiene
+  static AJENOS = /\b(cuchara|volumen|musica|puerta|radio|luz|luces|foco|focos|faros|lampara)\b|\b(abre|abrir|cierra|cerrar)\b.*\bpala\b/;
+  static OTRO_OBJETO = /\b(luz|luces|foco|faros|sonido|bocina|claxon)\b/;
 
   // Orden: lo más específico primero. `si`: todos deben coincidir; `no`: ninguno.
   static REGLAS = [
@@ -113,7 +114,6 @@ export class InterpreteLocal {
     { codigo: "AVANZAR", si: [/\b(avanz|adelant|sigue|camina|arranca)|\b(ven|vente|acercate|arrimate)\b/] },
     { codigo: "RETROCEDER", si: [/\b(retroced|atras|reversa|regresa|recula|alejate|hazte para atras)/] },
     { codigo: "DETENER", si: [/(\bdeten|\balto\b|^para\b|\bparate\b|\bfrena|\bstop\b|\bquieto)/] },
-    { codigo: "LUZ", si: [/\b(luz|luces|foco)\b/] },
     { codigo: "SONIDO", si: [/\b(sonido|bocina|claxon|pita|suena)/] },
     { codigo: "ENCENDER_APAGAR", si: [/\b(enciende|prende|apaga)/], no: [InterpreteLocal.OTRO_OBJETO] },
   ];

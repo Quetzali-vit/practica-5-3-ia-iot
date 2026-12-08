@@ -40,13 +40,32 @@ export const CONFIG = Object.freeze({
   DURACION_MAX_MS: 1000,
   PROPUESTA_VIGENCIA_MS: 15000,    // una propuesta sin confirmar caduca
 
+  // Secuencias (rutinas fijas y las que arma la IA). Mismos límites que el backend (schemas.py).
+  CODIGO_SECUENCIA: "SECUENCIA",
+  PASO_MIN_MS: 300,
+  PASO_MAX_MS: 3500,               // el carrito se para solo a los 4 s de un mismo movimiento
+  PASOS_MAX: 24,
+  GRADOS_MIN: 10,
+  GRADOS_MAX: 360,
+  SECUENCIA_MAX_MS: 60000,
+  COMANDOS_GIRO: Object.freeze(["GIRAR_IZQUIERDA", "GIRAR_DERECHA"]),
+  // Tiempo que tarda el carrito en girar 90° (se ajusta en «Ajustes»; los giros van en grados)
+  GIRO_90_MS_POR_DEFECTO: 1600,
+  GIRO_90_MS_MIN: 300,
+  GIRO_90_MS_MAX: 6000,
+  // Entre dos movimientos distintos: DETENER y esta pausa, para que cada esquina quede limpia
+  PAUSA_ENTRE_MOVIMIENTOS_MS: 300,
+
+  // La luz no funciona en el carrito (decisión de la usuaria, 07/12/2026): no se ofrece por voz
+  COMANDOS_SIN_VOZ: Object.freeze(["LUZ"]),
+
   // Tipos de comando del catálogo real (para pulsos y para explicar en pantalla)
   TIPOS: Object.freeze({
     desplazamiento: ["AVANZAR", "RETROCEDER", "GIRAR_IZQUIERDA", "GIRAR_DERECHA",
       "AVANZAR_GIRO_IZQUIERDA", "RETROCEDER_GIRO_IZQ_PALA", "AVANZAR_GIRO_IZQ_PALA"],
     mecanismo: ["SUBIR_BRAZO", "BAJAR_BRAZO", "CABINA_DERECHA", "CABINA_IZQUIERDA"],
     parada: ["DETENER"],
-    funcion: ["ENCENDER_APAGAR", "SONIDO", "LUZ"],
+    funcion: ["ENCENDER_APAGAR", "SONIDO"],
   }),
   COMANDO_DETENER: "DETENER",
 

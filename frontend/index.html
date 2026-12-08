@@ -221,6 +221,14 @@
               </div>
               <p class="small text-secondary mb-0 mt-1">Por defecto el mismo dominio de la API (proxy HTTPS en EC2). Para probar con el servicio en tu computadora: <code>http://127.0.0.1:8001</code>.</p>
             </form>
+            <form id="form-giro" class="mt-3">
+              <label class="form-label small" for="giro-90">Tiempo para girar 90° (ms)</label>
+              <div class="input-group input-group-sm">
+                <input class="form-control" id="giro-90" type="number" min="300" max="6000" step="50" required>
+                <button class="btn btn-outline-secondary" type="submit">Guardar</button>
+              </div>
+              <p class="small text-secondary mb-0 mt-1">Di «carrito, gira 90 grados a la derecha». Si gira de menos, sube el número; si gira de más, bájalo. El cuadrado, el triángulo y los giros que arma la IA usan este tiempo.</p>
+            </form>
             <button class="btn btn-sm btn-outline-secondary mt-2" type="button" id="btn-reconectar"><i class="bi bi-arrow-repeat" aria-hidden="true"></i> Reconectar WSS</button>
           </details>
         </section>

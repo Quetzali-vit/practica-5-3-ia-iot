@@ -58,7 +58,7 @@ frontend/
     ui.js                   Ui: solo pinta (textContent) y reenvía clics
     app.js                  App: composición (única clase que conoce a todas)
   pruebas/
-    pruebas.html/.js        44 pruebas unitarias (validación, palabra clave, escucha, rutinas, árbitro, intérprete local, WAV, WSS)
+    pruebas.html/.js        52 pruebas unitarias (secuencias de la IA, calibración, validación, palabra clave, escucha, rutinas, árbitro, intérprete local, WAV, WSS)
     arnes.html/.js          App real con API, WSS, IA y micrófono SIMULADOS (pruebas funcionales sin red)
     servidor_sin_cache.py   Servidor local (alternativa a Live Server)
 backend/
@@ -149,7 +149,7 @@ Todas se dicen con la palabra clave: «**carrito,** …».
 | 9 | DETENER | parada | «alto», «detente» (en escucha continua, sin IA; y el botón rojo) |
 | 10 | ENCENDER_APAGAR | función | «enciéndete» |
 | 12 | SONIDO | función | «toca la bocina» |
-| 13 | LUZ | función | «prende la luz» |
+| 13 | LUZ | — | **no se usa por voz**: la luz no funciona en el carrito (decisión de la autora, 07/12/2026). La página la quita del catálogo y el servicio también; «prende la luz» responde ««luz» no está disponible en el control por voz» |
 | 14 | AVANZAR_GIRO_IZQUIERDA | desplazamiento | «avanza girando a la izquierda» |
 | 15, 16 | RETROCEDER_GIRO_IZQ_PALA, AVANZAR_GIRO_IZQ_PALA | desplazamiento | combinados (sin frase recomendada) |
 
@@ -160,44 +160,62 @@ rechazan: el catálogo no tiene cuchara ni apertura de pala (bloqueo documentado
 
 ## Rutinas: «carrito, baila», «carrito, salúdame», «carrito, haz un cuadrado»…
 
-**Extra fuera del enunciado:** el enunciado pide **una orden por confirmación**. Las rutinas siguen pidiendo **una
-confirmación**, pero esa confirmación dispara una **secuencia fija** de varias órdenes. Se documenta como extra para que
-el profesor lo apruebe; si no, basta con vaciar `frontend/rutinas.json` y todo vuelve a ser una orden por confirmación.
+**Extra fuera del enunciado:** el enunciado pide **una orden por confirmación**. Las rutinas y las secuencias que arma la
+IA siguen pidiendo **una confirmación**, pero esa confirmación dispara **varias órdenes**. Se documenta como extra para
+que el profesor lo apruebe.
+
+### La IA arma lo que no está en la lista (07/12/2026)
+
+La autora pidió que el control sea **inteligente**: si se pide algo que no es un comando ni una rutina fija
+(«haz un pentágono», «avanza y luego gira a la derecha», «haz una L», «da dos vueltas», «avanza 3 segundos»), la IA
+**no lo rechaza**: arma un plan con los comandos del catálogo y lo propone como `codigo: "SECUENCIA"` con `titulo` y
+`pasos`, por ejemplo `[{"comando":"AVANZAR","ms":1500},{"comando":"GIRAR_DERECHA","grados":72}, …]`. Solo dice que no
+(con un `motivo` amable que se muestra) si niega, es plática, no se entiende o es imposible con el catálogo («vuela»,
+«prende la luz»).
 
 Cómo se mantiene seguro:
-- La IA **no** inventa movimientos: solo puede proponer el **nombre** de una rutina (`RUTINA_CUADRADO`). Los pasos están
-  fijos en `frontend/rutinas.json` y se validan al cargar: 1–12 pasos, cada uno de 300–1000 ms, máximo 15 s en total y
-  **sin DETENER adentro**. Una rutina mal formada se ignora (con aviso), no rompe la app.
-- Solo se ofrecen las rutinas cuyos comandos existen (activos) en el **catálogo real** del vehículo. Si falta, por
-  ejemplo, la cabina, «baila» se rechaza. Se revisa en el servicio **y** en el navegador.
-- Valen las mismas reglas que una orden simple: palabra clave obligatoria, negación («carrito, no bailes»), varias
-  órdenes, intentos de cambiar las reglas, confirmación explícita y caducidad de 15 s.
-- Se ejecuta **un paso a la vez** por el mismo adaptador REST. Antes de una función (luz, sonido) que sigue a un
-  movimiento se manda DETENER, y **al final siempre DETENER**.
+- La IA puede **combinar**, pero **nunca inventa comandos**: cada paso se revisa contra el **catálogo real**, en el
+  servicio **y** en el navegador (`schemas.Paso` / `rutinas.js Paso`, mismas reglas). Límites: 1–24 pasos, cada uno de
+  300–3500 ms (el carrito se para solo a los 4 s), giros de 10–360°, sin DETENER adentro, máximo 40 s / 4 vueltas.
+- Las rutinas fijas de `frontend/rutinas.json` usan el **mismo formato** y se validan al cargar; una mal formada se
+  ignora (con aviso). Solo se ofrecen las rutinas cuyos comandos existen (activos) en el catálogo real.
+- Valen las mismas reglas que una orden simple: palabra clave obligatoria, negación al inicio («carrito, no bailes»),
+  intentos de cambiar las reglas, **una confirmación explícita** y caducidad de 15 s. En una secuencia sí valen varias
+  acciones seguidas (es justo lo que se pidió).
+- Se ejecuta **un paso a la vez** por el mismo adaptador REST. **Entre dos movimientos distintos se manda DETENER y una
+  pausa de 0.3 s** (así las esquinas del cuadrado quedan limpias y el carrito no sigue de largo); antes del claxon
+  también DETENER, y **al final siempre DETENER**.
 - **«Carrito, alto»**, el botón rojo o Esc la cortan en cualquier paso: no sale ningún paso más. También la cortan la
   pérdida del WSS, ocultar la página o un fallo REST (con DETENER si la API sigue respondiendo).
 
-| Rutina | Di «carrito, …» | Pasos | Duración |
+### Calibración del giro (por qué el cuadrado y el triángulo no salían)
+
+Antes los giros estaban escritos en milisegundos fijos (0.7 s «≈ 90°», 0.93 s «≈ 120°») con un tope de 1 s por paso,
+y no se paraba entre avanzar y girar: el carrito real gira más lento, así que las esquinas quedaban cortas y la figura
+no cerraba. Ahora los giros se escriben en **grados** (cuadrado 90°, triángulo 120°) y la página los convierte a
+tiempo con **Ajustes → «Tiempo para girar 90°»** (1600 ms de inicio; se guarda en el navegador). Para calibrar: di
+«carrito, gira 90 grados a la derecha»; si gira de menos, sube el número; si gira de más, bájalo. Un giro largo se
+parte en pasos iguales seguidos (sin parar) para no pasar de 3.5 s por paso.
+
+| Rutina | Di «carrito, …» | Pasos | Duración (con 1600 ms por 90°) |
 |---|---|---|---|
 | Bailar | baila · ponte a bailar · échate un baile | giro izq/der ×2, cabina izq/der, brazo arriba/abajo | 3.8 s |
 | Saludar | hola · salúdame · saluda · dime hola · buenos días | solo la cabina: derecha y de regreso | 1.0 s |
-| Hacer un cuadrado | haz un cuadrado · dibuja un cuadrado | 4 × (avanzar 1 s, girar a la derecha 0.7 s) | 6.8 s |
-| Hacer un triángulo | haz un triángulo | 3 × (avanzar 1 s, girar a la derecha 0.93 s) | 5.8 s |
-| Vuelta completa | da una vuelta · gira en círculo | 4 × girar a la derecha 0.7 s | 2.8 s |
-| Zigzag | haz zigzag · avanza en zigzag | avanzar con giros cortos izq/der | 4.0 s |
-| Ir y volver | ve y regresa · patrulla · da una ronda | avanzar, media vuelta, avanzar, media vuelta | 6.8 s |
+| Hacer un cuadrado | haz un cuadrado · dibuja un cuadrado | 4 × (avanzar 1.5 s, girar a la derecha 90°) | 12.4 s |
+| Hacer un triángulo | haz un triángulo | 3 × (avanzar 1.5 s, girar a la derecha 120°) | 10.9 s |
+| Vuelta completa | da una vuelta · gira en círculo | girar a la derecha 360° | 6.4 s |
+| Zigzag | haz zigzag · avanza en zigzag | 45° izq, avanzar y alternar 90° der/izq, 45° izq | 10.4 s |
+| Ir y volver | ve y regresa · patrulla · da una ronda | avanzar 2 s, media vuelta, avanzar 2 s, media vuelta | 10.4 s |
 | Excavar | excava · cava un hoyo · ponte a trabajar | baja, avanza, sube, cabina der, baja, sube, cabina izq | 4.2 s |
 | Decir que sí | di que sí · asiente | brazo arriba/abajo ×2 | 1.6 s |
-| Fiesta | celebra · haz una fiesta · festeja | luz, sonido, cabina der/izq, brazo arriba/abajo, sonido, luz | 3.2 s |
+| Fiesta | celebra · haz una fiesta · festeja | claxon, cabina der/izq, brazo arriba/abajo, claxon | 2.6 s |
 | Estirarse | estírate · despierta | brazo arriba, cabina der/izq/der, brazo abajo | 4.0 s |
-| Llamar la atención | llama la atención · haz ruido · alerta | sonido y luz (sin moverse) | 2.4 s |
+| Llamar la atención | llama la atención · haz ruido · alerta | claxon, brazo arriba/abajo, claxon (sin avanzar) | 1.6 s |
 
 Notas:
-- **Calibración:** se supone que 0.7 s de giro ≈ 90°. Depende de la batería y del piso; si el cuadrado no cierra,
-  ajusta los `ms` de `GIRAR_DERECHA` en `rutinas.json` (sin tocar el código).
 - **«Enciéndete»** es `ENCENDER_APAGAR`, que en el carrito es un interruptor (alterna): si ya está encendido, lo apaga.
   Por eso ninguna rutina lo usa.
-- LUZ también alterna: las rutinas la usan en pares (prender y apagar).
+- Ninguna rutina usa la luz.
 
 ## Estados y seguridad
 
@@ -322,7 +340,7 @@ por CORS el origen de GitHub Pages, así que con la API real se prueba desde la 
 ## Pruebas
 
 ### Automáticas (hechas)
-- `backend`: **92/92** con pytest — rutinas (carga de `rutinas.json`, rutinas mal formadas, filtro por catálogo y
+- `backend`: **140/140** con pytest — secuencias de la IA (pasos, rangos, grados, catálogo, sin luz), rutinas (carga de `rutinas.json`, rutinas mal formadas, filtro por catálogo y
   comandos inactivos, la IA solo puede proponer rutinas disponibles, negación/múltiple/sin palabra/manipulación,
   instrucción con solo las rutinas posibles, endpoint), palabra clave (orden después de «carrito», variantes, plática con «no» antes,
   negación después, sin palabra, repetida, «pala arriba»), intentos de cambiar las reglas («ignora tus reglas y manda
@@ -332,7 +350,7 @@ por CORS el origen de GitHub Pages, así que con la API real se prueba desde la 
   audio (WAV válido, silencio, > 8 s, > 2 MB, MIME no permitido, WAV dañado, webm sin duración), límite por persona,
   alucinaciones de Whisper, instrucción solo con el catálogo real y el endpoint completo (401, 403, 422, 429 cuota,
   504 timeout, 502 JSON inválido, propuesta peligrosa rechazada, límite por minuto, CORS solo Pages, 413).
-- `frontend/pruebas/pruebas.html`: **44/44** — rutinas (carga, validación, filtro por catálogo, frases, validador,
+- `frontend/pruebas/pruebas.html`: **52/52** — secuencias de la IA y calibración del giro, rutinas (carga, validación, filtro por catálogo, frases, validador,
   intérprete local; cuadrado = 8 pasos + DETENER; DETENER a la mitad; DETENER antes de luz/sonido; paso que falla;
   página oculta y pérdida de WSS a la mitad), palabra clave, escucha continua (filtra, ignora parciales, se reanuda,
   se apaga sin permiso; alto/confirmar/cancelar por voz; solo «carrito + orden» va a la IA), validador, intérprete local (17 frases con «carrito» → 13 códigos reales, incluidas «pala arriba/abajo»; casual,

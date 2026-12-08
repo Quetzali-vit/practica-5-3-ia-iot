@@ -31,7 +31,13 @@ const esperar = (ms) => new Promise((ok) => setTimeout(ok, ms));
 // ------------------------------------------------------------ IA simulada (reglas mínimas)
 function interpretarFalso(texto) {
   const t = texto.toLowerCase();
-  const tabla = [["cuadrado", "RUTINA_CUADRADO"], ["baila", "RUTINA_BAILAR"], ["salúdame", "RUTINA_SALUDAR"], ["dime hola", "RUTINA_SALUDAR"], ["hola", "RUTINA_SALUDAR"], ["pala arriba", "SUBIR_BRAZO"], ["brazo", "SUBIR_BRAZO"], ["avanza", "AVANZAR"], ["adelante", "AVANZAR"], ["ven", "AVANZAR"], ["atrás", "RETROCEDER"], ["cabina", "CABINA_DERECHA"], ["detente", "DETENER"], ["luz", "LUZ"], ["sonido", "SONIDO"], ["prende", "ENCENDER_APAGAR"]];
+  const tabla = [["cuadrado", "RUTINA_CUADRADO"], ["baila", "RUTINA_BAILAR"], ["salúdame", "RUTINA_SALUDAR"], ["dime hola", "RUTINA_SALUDAR"], ["hola", "RUTINA_SALUDAR"], ["pala arriba", "SUBIR_BRAZO"], ["brazo", "SUBIR_BRAZO"], ["avanza", "AVANZAR"], ["adelante", "AVANZAR"], ["ven", "AVANZAR"], ["atrás", "RETROCEDER"], ["cabina", "CABINA_DERECHA"], ["detente", "DETENER"], ["sonido", "SONIDO"], ["prende", "ENCENDER_APAGAR"]];
+  // Algo que no está tal cual: la IA arma una secuencia con comandos del catálogo
+  if (t.includes("pentagono") || t.includes("pentágono")) {
+    const pasos = Array.from({ length: 5 }, () => [{ comando: "AVANZAR", ms: 1500 }, { comando: "GIRAR_DERECHA", grados: 72 }]).flat();
+    return { valido: true, transcripcion: texto, codigo: "SECUENCIA", duracion_ms: 700, titulo: "Pentágono", pasos, motivo: null };
+  }
+  if (t.includes("vuela")) return { valido: false, transcripcion: texto, codigo: null, duracion_ms: 500, motivo: "No puedo volar: solo avanzo, giro y muevo la pala." };
   const hallado = tabla.find(([clave]) => t.includes(clave));
   if (!hallado || /(^|carrito,? )no /.test(t)) return { valido: false, transcripcion: texto, codigo: null, duracion_ms: 500, motivo: "La IA no reconoció una orden válida del catálogo" };
   return { valido: true, transcripcion: texto, codigo: hallado[1], duracion_ms: 600, motivo: null };

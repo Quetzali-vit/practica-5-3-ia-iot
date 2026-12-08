@@ -20,7 +20,8 @@ from pydantic import ValidationError
 
 from providers import Audio, ConstructorInstruccion, ErrorProveedor, RegistroProveedores, TiempoAgotado
 from rutinas import RepertorioRutinas
-from schemas import ComandoCatalogo, PalabraClave, PropuestaIA, RespuestaInterpretacion, ValidadorPropuesta
+from schemas import (CODIGO_SECUENCIA, COMANDOS_SIN_VOZ, ComandoCatalogo, PalabraClave, PropuestaIA,
+                     RespuestaInterpretacion, ValidadorPropuesta)
 
 
 class ErrorServicioVoz(Exception):
@@ -180,6 +181,8 @@ class InterpreteVoz:
     async def interpretar(self, *, proveedor: str, catalogo: list[ComandoCatalogo], id_vehiculo: int,
                           audio: Audio | None = None, texto: str | None = None) -> RespuestaInterpretacion:
         adaptador = self._registro.obtener(proveedor)
+        # La luz no funciona en el carrito: no se ofrece por voz (ni sola ni dentro de rutinas)
+        catalogo = [c for c in catalogo if c.nombre not in COMANDOS_SIN_VOZ]
         # Solo las rutinas cuyos comandos existen en el catálogo REAL de este vehículo
         rutinas = self._rutinas.para(catalogo) if self._rutinas is not None else None
         instruccion = self._constructor.construir(catalogo, rutinas)
@@ -205,8 +208,11 @@ class InterpreteVoz:
 
         validador = ValidadorPropuesta(catalogo, palabra_clave=self._clave, rutinas=rutinas)
         valido, codigo, motivo, duracion = validador.validar(propuesta)
+        secuencia = valido and codigo == CODIGO_SECUENCIA
         return RespuestaInterpretacion(valido=valido, transcripcion=propuesta.transcripcion, codigo=codigo,
                                        duracion_ms=duracion, motivo=motivo, orden=validador.orden_de(propuesta.transcripcion),
+                                       titulo=((propuesta.titulo or "").strip()[:60] or "Secuencia de la IA") if secuencia else None,
+                                       pasos=validador.pasos_de(propuesta) if secuencia else None,
                                        proveedor=adaptador.nombre,
                                        modelo=adaptador.modelo, id_vehiculo=id_vehiculo, latencia_ms=latencia)
 
