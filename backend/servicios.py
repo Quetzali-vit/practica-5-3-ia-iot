@@ -230,9 +230,10 @@ class InterpreteVoz:
         comando partida en pasos de ≤ 3.5 s, en vez de rechazarse. En el sonido o el encendido el tiempo no
         importa: se acota."""
         codigo, duracion = propuesta.codigo, propuesta.duracion_ms
-        if not propuesta.valido or codigo not in nombres or DURACION_MIN_MS <= duracion <= DURACION_MAX_MS:
+        if not propuesta.valido or not codigo or codigo == CODIGO_SECUENCIA or DURACION_MIN_MS <= duracion <= DURACION_MAX_MS:
             return propuesta
-        if codigo in COMANDOS_SIN_PULSO:
+        # Rutinas fijas (sus pasos ya traen su tiempo) y comandos sin pulso: el tiempo de la IA no importa
+        if codigo not in nombres or codigo in COMANDOS_SIN_PULSO:
             return propuesta.model_copy(update={"duracion_ms": min(max(duracion, DURACION_MIN_MS), DURACION_MAX_MS)})
         if not DURACION_MAX_MS < duracion <= SECUENCIA_MS_MAX:
             return propuesta  # fuera de todo rango: el validador la rechaza

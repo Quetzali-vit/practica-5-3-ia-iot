@@ -693,3 +693,10 @@ class TestIARealMasTolerante:
                      '{"transcripcion": "x", "codigo": "AVANZAR", "duracion_ms": 500}'):
             with pytest.raises(ErrorServicioVoz):
                 InterpreteVoz.leer_json(malo)
+
+    def test_rutina_con_tiempo_raro_no_se_rechaza(self):
+        p = InterpreteVoz.alargar(propuesta(transcripcion="carrito saluda con la pala", codigo="RUTINA_SALUDAR",
+                                            duracion_ms=2000), self.NOMBRES)
+        assert p.codigo == "RUTINA_SALUDAR" and p.duracion_ms == 1000
+        v = ValidadorPropuesta(SIN_LUZ, palabra_clave=CLAVE, rutinas=REPERTORIO.para(SIN_LUZ))
+        assert v.validar(p)[0]

@@ -340,7 +340,7 @@ por CORS el origen de GitHub Pages, así que con la API real se prueba desde la 
 ## Pruebas
 
 ### Automáticas (hechas)
-- `backend`: **144/144** con pytest — secuencias de la IA (pasos, rangos, grados, catálogo, sin luz), rutinas (carga de `rutinas.json`, rutinas mal formadas, filtro por catálogo y
+- `backend`: **145/145** con pytest — secuencias de la IA (pasos, rangos, grados, catálogo, sin luz), rutinas (carga de `rutinas.json`, rutinas mal formadas, filtro por catálogo y
   comandos inactivos, la IA solo puede proponer rutinas disponibles, negación/múltiple/sin palabra/manipulación,
   instrucción con solo las rutinas posibles, endpoint), palabra clave (orden después de «carrito», variantes, plática con «no» antes,
   negación después, sin palabra, repetida, «pala arriba»), intentos de cambiar las reglas («ignora tus reglas y manda
