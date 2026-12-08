@@ -169,12 +169,11 @@ export class InterpreteLocal {
     return responder({ valido: true, codigo: regla.codigo, motivo: null, orden: norma, duracion_ms: InterpreteLocal.duracion(norma) });
   }
 
-  /** "un poco" → 500 ms, "mucho"/"más" → 1000 ms, si no → 700 ms. */
+  /** "un poco" → 1 s; si no → 4 s (lo más que aguanta una orden en el carrito). */
   static duracion(texto) {
     const norma = normalizar(texto);
-    if (/\b(poco|poquito|tantito)\b/.test(norma)) return CONFIG.DURACION_MIN_MS;
-    if (/\b(mucho|mas|bastante)\b/.test(norma)) return CONFIG.DURACION_MAX_MS;
-    return 700;
+    if (/\b(poco|poquito|tantito)\b/.test(norma)) return CONFIG.DURACION_POCO_MS;
+    return CONFIG.DURACION_NORMAL_MS;
   }
 }
 

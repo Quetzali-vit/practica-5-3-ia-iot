@@ -36,8 +36,11 @@ export const CONFIG = Object.freeze({
   GRABACION_MIN_MS: 400,
 
   // Contrato de la propuesta
+  // Cada orden dura 4 s (decisión de la usuaria, 07/12/2026; el carrito se para solo a los 4 s)
   DURACION_MIN_MS: 500,
-  DURACION_MAX_MS: 1000,
+  DURACION_MAX_MS: 4000,
+  DURACION_POCO_MS: 1000,          // «un poco»
+  DURACION_NORMAL_MS: 4000,        // sin decir cuánto
   PROPUESTA_VIGENCIA_MS: 15000,    // una propuesta sin confirmar caduca
 
   // Secuencias (rutinas fijas y las que arma la IA). Mismos límites que el backend (schemas.py).

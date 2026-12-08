@@ -23,7 +23,7 @@ Persona ─ voz ─▶ Navegador (GitHub Pages, HTTPS)
                   │ valida sesión (GET /auth/yo) y catálogo (GET /vehiculos/{id}/comandos) en las 21 APIs
                   │ valida audio (tamaño, MIME, duración, silencio) y límite por persona
                   ├──▶ Gemini (audio directo → JSON)   o   Groq (Whisper → chat JSON)
-                  │ JSON estricto (Pydantic) + catálogo + rango 500–1000 ms + negación/múltiple
+                  │ JSON estricto (Pydantic) + catálogo + rango 500–4000 ms + negación/múltiple
                   ▼
         Propuesta { valido, transcripcion, codigo, duracion_ms } ──▶ Navegador
                   │ se vuelve a validar en el navegador · la persona CONFIRMA
@@ -230,7 +230,7 @@ Notas:
   exige sesión, catálogo y WSS en línea.
 - Cada propuesta lleva número y **caduca a los 15 s**. Confirmar envía **una** orden; la misma propuesta
   no se puede reenviar. Un solo movimiento activo; los de desplazamiento y mecanismo son **pulsos** de
-  500–1000 ms y luego se manda DETENER.
+  500–4000 ms (4 s si no se dice cuánto, 1 s con «un poco»; decisión de la autora, 07/12/2026: el carrito se para solo a los 4 s) y luego se manda DETENER.
 - **DETENER** (botón rojo o tecla **Esc**) es directo, **sin IA**: cancela grabación, interpretación,
   propuesta y pulso, envía DETENER y desarma. Las respuestas tardías se ignoran (y se reafirma DETENER).
 - Se **desarma** con: error de IA, **429** (cuota), timeout, **JSON inválido**, fallo REST, **pérdida de WSS**,
