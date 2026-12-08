@@ -12,6 +12,7 @@ import io
 import json
 import logging
 import math
+import re
 import time
 import wave
 from array import array
@@ -22,8 +23,8 @@ from pydantic import ValidationError
 
 from providers import Audio, ConstructorInstruccion, ErrorProveedor, RegistroProveedores, TiempoAgotado
 from rutinas import RepertorioRutinas
-from schemas import (CODIGO_SECUENCIA, COMANDOS_SIN_VOZ, DURACION_MAX_MS, DURACION_MIN_MS, PASO_MAX_MS, PASO_MIN_MS,
-                     SECUENCIA_MS_MAX, ComandoCatalogo, PalabraClave, PropuestaIA, RespuestaInterpretacion,
+from schemas import (CODIGO_SECUENCIA, COMANDOS_GIRO, COMANDOS_SIN_VOZ, GRADOS_MAX, GRADOS_MIN, DURACION_MAX_MS, DURACION_MIN_MS, PASO_MAX_MS, PASO_MIN_MS,
+                     SECUENCIA_MS_MAX, ComandoCatalogo, PalabraClave, normalizar, PropuestaIA, RespuestaInterpretacion,
                      ValidadorPropuesta)
 
 registro_log = logging.getLogger("voz-iot")
@@ -212,7 +213,9 @@ class InterpreteVoz:
         if resultado.transcripcion_stt is not None:
             # Con Groq la transcripción verdadera es la de Whisper, no la que repite el chat
             propuesta = propuesta.model_copy(update={"transcripcion": resultado.transcripcion_stt[:500]})
-        propuesta = self.alargar(propuesta, {c.nombre for c in catalogo if c.activo})
+        nombres = {c.nombre for c in catalogo if c.activo}
+        orden = self._clave.separar(propuesta.transcripcion)[0] if self._clave else propuesta.transcripcion
+        propuesta = self.alargar(self.girar_en_grados(propuesta, orden or ""), nombres)
 
         validador = ValidadorPropuesta(catalogo, palabra_clave=self._clave, rutinas=rutinas)
         valido, codigo, motivo, duracion = validador.validar(propuesta)
@@ -242,6 +245,32 @@ class InterpreteVoz:
         titulo = f"{codigo.replace('_', ' ').capitalize()} {duracion / 1000:g} s"
         return propuesta.model_copy(update={"codigo": CODIGO_SECUENCIA, "titulo": titulo, "duracion_ms": 700,
                                             "pasos": [{"comando": codigo, "ms": ms}] * partes})
+
+    NUMEROS = {"treinta": 30, "cuarenta y cinco": 45, "sesenta": 60, "noventa": 90, "ciento veinte": 120,
+               "ciento treinta y cinco": 135, "ciento ochenta": 180, "doscientos setenta": 270, "trescientos sesenta": 360}
+    VUELTAS = {"media vuelta": 180, "vuelta completa": 360, "una vuelta": 360, "un cuarto de vuelta": 90}
+
+    @classmethod
+    def girar_en_grados(cls, propuesta: PropuestaIA, orden: str) -> PropuestaIA:
+        """«Gira 90 grados a la derecha» con un solo GIRAR_*: se vuelve SECUENCIA en grados para que la
+        página lo convierta con su calibración (si no, sería un pulso corto que no llega a 90°)."""
+        if not propuesta.valido or propuesta.codigo not in COMANDOS_GIRO:
+            return propuesta
+        norma = normalizar(orden)
+        grados = None
+        if (hallado := re.search(r"\b(\d{1,3})\s*(grados|°)", orden.lower()) or re.search(r"\b(\d{1,3}) grados", norma)):
+            grados = int(hallado.group(1))
+        else:
+            for palabras, valor in {**cls.NUMEROS, **cls.VUELTAS}.items():
+                if re.search(rf"\b{palabras}( grados)?\b", norma) and (palabras in cls.VUELTAS or "grados" in norma):
+                    grados = valor
+                    break
+        if grados is None or not GRADOS_MIN <= grados <= GRADOS_MAX:
+            return propuesta
+        lado = "derecha" if propuesta.codigo.endswith("DERECHA") else "izquierda"
+        return propuesta.model_copy(update={"codigo": CODIGO_SECUENCIA, "duracion_ms": 700,
+                                            "titulo": f"Girar {grados}° a la {lado}",
+                                            "pasos": [{"comando": propuesta.codigo, "grados": grados}]})
 
     # Lo que el modelo a veces manda distinto y no cambia el sentido: se ajusta en vez de fallar
     CAMPOS = ("valido", "transcripcion", "codigo", "duracion_ms", "titulo", "pasos", "motivo")

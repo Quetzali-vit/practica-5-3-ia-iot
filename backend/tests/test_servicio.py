@@ -700,3 +700,22 @@ class TestIARealMasTolerante:
         assert p.codigo == "RUTINA_SALUDAR" and p.duracion_ms == 1000
         v = ValidadorPropuesta(SIN_LUZ, palabra_clave=CLAVE, rutinas=REPERTORIO.para(SIN_LUZ))
         assert v.validar(p)[0]
+
+    @pytest.mark.parametrize("frase, codigo, grados", [
+        ("carrito gira 90 grados a la derecha", "GIRAR_DERECHA", 90),
+        ("carrito voltea 45° a la izquierda", "GIRAR_IZQUIERDA", 45),
+        ("carrito gira noventa grados", "GIRAR_DERECHA", 90),
+        ("carrito da media vuelta", "GIRAR_DERECHA", 180),
+    ])
+    def test_giro_con_grados_usa_la_calibracion(self, frase, codigo, grados):
+        p = InterpreteVoz.girar_en_grados(propuesta(transcripcion=frase, codigo=codigo), frase.split("carrito ", 1)[1])
+        assert p.codigo == CODIGO_SECUENCIA and p.pasos == [{"comando": codigo, "grados": grados}]
+        v = ValidadorPropuesta(SIN_LUZ, palabra_clave=CLAVE, rutinas=REPERTORIO.para(SIN_LUZ))
+        assert v.validar(p)[:2] == (True, CODIGO_SECUENCIA)
+
+    def test_giro_sin_grados_sigue_siendo_pulso(self):
+        p = InterpreteVoz.girar_en_grados(propuesta(transcripcion="carrito gira a la derecha", codigo="GIRAR_DERECHA"),
+                                          "gira a la derecha")
+        assert p.codigo == "GIRAR_DERECHA"
+        assert InterpreteVoz.girar_en_grados(propuesta(codigo="AVANZAR", transcripcion="carrito avanza 90 grados"),
+                                             "avanza 90 grados").codigo == "AVANZAR"

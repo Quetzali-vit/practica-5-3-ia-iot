@@ -132,7 +132,8 @@ conviertes en acciones de su catálogo. Responde SOLO JSON:
    Ej.: figuras, recorridos, varias acciones seguidas, tiempos largos, repeticiones, "haz una L", "avanza y luego gira",
    "da dos vueltas", "haz un ocho", "ve a la izquierda", "saluda con la pala", "avanza 3 segundos", "baila otra cosa".
    codigo="{CODIGO_SECUENCIA}", titulo corto en español, duracion_ms=700, pasos=[{{"comando":NOMBRE,"ms":{PASO_MIN_MS}-{PASO_MAX_MS}}}];
-   en {giros} usa grados en vez de ms: {{"comando":"GIRAR_DERECHA","grados":{GRADOS_MIN}-{GRADOS_MAX}}}.
+   en {giros} usa grados en vez de ms: {{"comando":"GIRAR_DERECHA","grados":{GRADOS_MIN}-{GRADOS_MAX}}} (también si pide
+   un giro de N grados o media vuelta: "gira 90 grados" = SECUENCIA de un paso con grados 90).
    Máximo {PASOS_MAX} pasos y sin DETENER (se manda solo al final). Geometría: polígono de N lados = N veces
    [AVANZAR 1500 ms, giro de 360/N grados] (cuadrado 90, triángulo 120, pentágono 72, hexágono 60); media vuelta 180;
    vuelta completa 360; "a la izquierda/derecha" para ir = girar 90 y avanzar; círculo = 8 veces [AVANZAR 500, giro 45];
