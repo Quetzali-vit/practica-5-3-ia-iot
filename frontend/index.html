@@ -241,6 +241,23 @@
     <p class="mb-0">HTML5, CSS3, Bootstrap 5 y JavaScript ES6+ (clases). IA: Google Gemini y Groq (Whisper) vía un servicio auxiliar FastAPI. API: FastAPI en AWS EC2 con MySQL en Amazon RDS y WSS. Iconos: Bootstrap Icons.</p>
   </footer>
 
-  <script type="module" src="js/app.js"></script>
+  <!-- Versión del código: al publicar cambios se sube este número para que el navegador
+       no siga usando los archivos viejos que tenía guardados. -->
+  <script type="importmap">
+  {
+    "imports": {
+      "./js/ai-client.js": "./js/ai-client.js?v=20261207b",
+      "./js/api-client.js": "./js/api-client.js?v=20261207b",
+      "./js/audio-manager.js": "./js/audio-manager.js?v=20261207b",
+      "./js/command-controller.js": "./js/command-controller.js?v=20261207b",
+      "./js/config.js": "./js/config.js?v=20261207b",
+      "./js/escucha.js": "./js/escucha.js?v=20261207b",
+      "./js/rutinas.js": "./js/rutinas.js?v=20261207b",
+      "./js/ui.js": "./js/ui.js?v=20261207b",
+      "./js/ws-client.js": "./js/ws-client.js?v=20261207b"
+    }
+  }
+  </script>
+  <script type="module" src="js/app.js?v=20261207b"></script>
 </body>
 </html>
