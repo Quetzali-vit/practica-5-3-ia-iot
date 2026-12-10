@@ -215,7 +215,7 @@ class InterpreteVoz:
             propuesta = propuesta.model_copy(update={"transcripcion": resultado.transcripcion_stt[:500]})
         nombres = {c.nombre for c in catalogo if c.activo}
         orden = self._clave.separar(propuesta.transcripcion)[0] if self._clave else propuesta.transcripcion
-        propuesta = self.alargar(self.girar_en_grados(propuesta, orden or ""), nombres)
+        propuesta = self.partir_pasos(self.alargar(self.girar_en_grados(propuesta, orden or ""), nombres))
 
         validador = ValidadorPropuesta(catalogo, palabra_clave=self._clave, rutinas=rutinas)
         valido, codigo, motivo, duracion = validador.validar(propuesta)
@@ -245,6 +245,37 @@ class InterpreteVoz:
         titulo = f"{codigo.replace('_', ' ').capitalize()} {duracion / 1000:g} s"
         return propuesta.model_copy(update={"codigo": CODIGO_SECUENCIA, "titulo": titulo, "duracion_ms": 700,
                                             "pasos": [{"comando": codigo, "ms": ms}] * partes})
+
+    @staticmethod
+    def partir_pasos(propuesta: PropuestaIA) -> PropuestaIA:
+        """Arregla lo que la IA a veces manda de más en una SECUENCIA, en vez de rechazar toda la orden:
+        · un paso más largo de lo que aguanta el carrito («avanza 6 s» → un paso de 6000 ms) se parte en
+          pasos iguales seguidos del mismo comando, de máximo 3.5 s cada uno;
+        · un DETENER dentro de los pasos se quita (el DETENER se manda siempre solo al final);
+        · un paso de 0 ms se quita y uno de menos de 300 ms se sube a 300 ms."""
+        if propuesta.codigo != CODIGO_SECUENCIA or not isinstance(propuesta.pasos, list):
+            return propuesta
+        pasos, cambio = [], False
+        for paso in propuesta.pasos:
+            comando = paso.get("comando") if isinstance(paso, dict) else (paso[0] if isinstance(paso, list) and paso else None)
+            if comando == "DETENER":
+                cambio = True
+                continue
+            ms = paso.get("ms") if isinstance(paso, dict) else None
+            numero = isinstance(ms, (int, float)) and not isinstance(ms, bool)
+            if numero and ms <= 0 and paso.get("grados") is None:   # un paso de 0 s no hace nada: se quita
+                cambio = True
+                continue
+            if numero and ms < PASO_MIN_MS:                          # muy corto para que el carrito lo note
+                pasos.append({**paso, "ms": PASO_MIN_MS})
+                cambio = True
+            elif numero and PASO_MAX_MS < ms <= SECUENCIA_MS_MAX:
+                partes = math.ceil(ms / PASO_MAX_MS)
+                pasos += [{**paso, "ms": round(ms / partes)} for _ in range(partes)]
+                cambio = True
+            else:
+                pasos.append(paso)
+        return propuesta.model_copy(update={"pasos": pasos}) if cambio else propuesta
 
     NUMEROS = {"treinta": 30, "cuarenta y cinco": 45, "sesenta": 60, "noventa": 90, "ciento veinte": 120,
                "ciento treinta y cinco": 135, "ciento ochenta": 180, "doscientos setenta": 270, "trescientos sesenta": 360}

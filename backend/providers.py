@@ -142,6 +142,8 @@ conviertes en acciones de su catálogo. Responde SOLO JSON:
    vuelta completa 360; "a la izquierda/derecha" para ir = girar 90 y avanzar; círculo = 8 veces [AVANZAR 500, giro 45];
    ocho = un círculo a la derecha y otro a la izquierda; con tiempo de más de 1 s ("3 segundos", "un buen rato") usa
    SECUENCIA: segundos = ms (más de {PASO_MAX_MS} ms: pártelo en pasos iguales seguidos).
+   Un tiempo junto a una acción ("cabina a la izquierda 3 seg", "sube el brazo 2 s", "muévete 5 seg") es CUÁNTO DURA
+   esa acción: pasos de ESE comando que sumen ese tiempo; nunca un paso de 0 ms ni DETENER para "esperar".
    Usa EXACTAMENTE esas llaves (sin campos extra); en una rutina o comando, titulo y pasos = null.
 - transcripcion: todo lo dicho, literal{f', con «{palabra}»' if palabra else ''}; "" si no hay voz clara.
 - INTUYE la intención: viene de un dictado y puede ser informal, a medias, con muletillas, groserías leves o mal

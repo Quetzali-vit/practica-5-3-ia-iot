@@ -720,6 +720,33 @@ class TestIARealMasTolerante:
         assert InterpreteVoz.girar_en_grados(propuesta(codigo="AVANZAR", transcripcion="carrito avanza 90 grados"),
                                              "avanza 90 grados").codigo == "AVANZAR"
 
+    def test_pasos_largos_de_la_ia_se_parten(self):
+        p = InterpreteVoz.partir_pasos(secuencia([{"comando": "AVANZAR", "ms": 5000}, {"comando": "AVANZAR", "ms": 5000},
+                                                  {"comando": "GIRAR_DERECHA", "grados": 90}], "carrito avanza diez segundos"))
+        assert [x.get("ms") for x in p.pasos] == [2500, 2500, 2500, 2500, None]
+        v = ValidadorPropuesta(SIN_LUZ, palabra_clave=CLAVE, rutinas=REPERTORIO.para(SIN_LUZ))
+        assert v.validar(p)[:2] == (True, CODIGO_SECUENCIA)
+
+    def test_un_paso_de_6_segundos_se_parte_en_dos(self):
+        p = InterpreteVoz.partir_pasos(secuencia([{"comando": "AVANZAR", "ms": 6000}], "carrito avanza 6 s"))
+        assert p.pasos == [{"comando": "AVANZAR", "ms": 3000}, {"comando": "AVANZAR", "ms": 3000}]
+
+    def test_el_detener_que_mete_la_ia_se_quita(self):
+        p = InterpreteVoz.partir_pasos(secuencia([{"comando": "CABINA_IZQUIERDA", "ms": 3000}, {"comando": "DETENER", "ms": 300}],
+                                                 "carrito cabina a la izquierda 3 seg"))
+        assert p.pasos == [{"comando": "CABINA_IZQUIERDA", "ms": 3000}]
+        v = ValidadorPropuesta(SIN_LUZ, palabra_clave=CLAVE, rutinas=REPERTORIO.para(SIN_LUZ))
+        assert v.validar(p)[:2] == (True, CODIGO_SECUENCIA)
+
+    def test_paso_de_cero_se_quita_y_uno_corto_se_sube(self):
+        p = InterpreteVoz.partir_pasos(secuencia([{"comando": "CABINA_IZQUIERDA", "ms": 3000}, {"comando": "CABINA_IZQUIERDA", "ms": 0},
+                                                  {"comando": "AVANZAR", "ms": 100}], "carrito cabina a la izquierda 3 seg"))
+        assert p.pasos == [{"comando": "CABINA_IZQUIERDA", "ms": 3000}, {"comando": "AVANZAR", "ms": 300}]
+
+    def test_pasos_normales_no_cambian(self):
+        original = secuencia([{"comando": "AVANZAR", "ms": 2000}, {"comando": "GIRAR_DERECHA", "grados": 90}])
+        assert InterpreteVoz.partir_pasos(original) is original
+
 
 # ============================================================ límite por minuto de Groq: esperar y reintentar
 class TestLimiteGroq:
